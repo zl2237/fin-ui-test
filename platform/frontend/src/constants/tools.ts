@@ -8,7 +8,7 @@
  * （与 API 平台同源；该平台另有回调验签工具与报文交接键）
  */
 import type { Component } from 'vue'
-import { Timer, Document, Link, Stamp, MagicStick, Postcard } from '@element-plus/icons-vue'
+import { Timer, Document, Link, Stamp, MagicStick, Postcard, Ticket } from '@element-plus/icons-vue'
 
 export interface ToolMeta {
   /** 路由路径（/tools/xxx，与 router/index.ts 保持一致） */
@@ -48,6 +48,12 @@ export const TOOLS: ToolMeta[] = [
     name: 'UUID 生成',
     desc: '批量 v4 随机 UUID',
     icon: MagicStick,
+  },
+  {
+    path: '/tools/unique-code',
+    name: '不重复码生成',
+    desc: '自定义规则批量生成，跨批次不重复',
+    icon: Ticket,
   },
   {
     path: '/tools/jwt',
