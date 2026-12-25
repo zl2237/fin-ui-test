@@ -358,6 +358,25 @@ kbd {
   border-top: 1px solid var(--app-border);
 }
 
+/* 弹窗兜底限高：内容超过视口时 body 内滚，header/footer 永远可见
+   （AI 生成弹窗带模型配置区后内容可超一屏，此前 footer 被顶出屏幕够不到）。
+   不动 margin：align-center 依赖 is-align-center 的 margin:auto 居中并阻止遮罩层
+   flex 的 align-items:stretch 拉伸，强设 margin 会把弹窗拉满（schedule-dialog 教训） */
+.el-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: min(84vh, calc(100vh - 24px));
+}
+.el-dialog .el-dialog__header,
+.el-dialog .el-dialog__footer {
+  flex-shrink: 0;
+}
+.el-dialog .el-dialog__body {
+  flex: 0 1 auto; /* 高度贴内容；超过 max-height 时靠 flex-shrink 收缩并出现滚动条 */
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* 按钮：字号按尺寸走阶梯 */
 .el-button {
   font-size: var(--fs-sm);
