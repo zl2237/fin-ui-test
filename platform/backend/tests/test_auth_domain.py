@@ -125,7 +125,7 @@ class TestChangePassword:
     def test_same_as_current_400(self):
         u = _user()
         with pytest.raises(HTTPException) as e:
-            auth_domain.change_password(FakeDb(), u, PWD)
+            auth_domain.change_password(FakeDb(), u, PWD, PWD)
         assert e.value.status_code == 400
         assert "相同" in e.value.detail
 

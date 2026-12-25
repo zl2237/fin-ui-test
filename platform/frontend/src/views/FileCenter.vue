@@ -10,9 +10,16 @@
           :http-request="() => {}"
           multiple
         >
-          <el-button type="primary" :icon="Upload" :loading="pendingUploads > 0">
-            {{ pendingUploads > 0 ? `上传中（${pendingUploads}）` : '上传文件' }}
-          </el-button>
+          <!-- 提示写明上限与不收的类型（审计 SEC-10 配套，说明收进 tooltip 不放常驻小字） -->
+          <el-tooltip
+            content="单个文件不超过 50MB；不收网页（.html）和 SVG（可在浏览器里执行脚本）；认识的类型按扩展名定标准 Content-Type"
+            placement="bottom"
+            popper-class="app-tip"
+          >
+            <el-button type="primary" :icon="Upload" :loading="pendingUploads > 0">
+              {{ pendingUploads > 0 ? `上传中（${pendingUploads}）` : '上传文件' }}
+            </el-button>
+          </el-tooltip>
         </el-upload>
         <el-button type="danger" plain @click="openBatchDelete">批量删除</el-button>
       </div>
@@ -476,6 +483,13 @@ async function uploadOne(file: File) {
       ElMessage.error(`「${file.name}」超过 ${MAX_UPLOAD_MB}MB 上限，已跳过`)
       return
     }
+    // 网页/SVG 拒收（与后端同口径）：SVG 是能在同源页面里执行脚本的 XML 文档
+    const dot = file.name.lastIndexOf('.')
+    const ext = dot < 0 ? '' : file.name.slice(dot).toLowerCase()
+    if (['.html', '.htm', '.xhtml', '.shtml', '.svg', '.svgz', '.mht', '.mhtml'].includes(ext)) {
+      ElMessage.warning(`「${file.name}」是网页或 SVG 文件，平台不收（可在浏览器里执行脚本），已跳过`)
+      return
+    }
     await fileApi.upload(file, projectId.value, filter.value.category_id ?? null)
     ElMessage.success(`${file.name} 上传成功`)
   } catch (e: any) {
@@ -507,7 +521,8 @@ const previewFileObj = ref<TestFile | null>(null)
 const previewUrl = ref<string>('')
 const previewType = ref<'image' | 'pdf' | ''>('')
 
-const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml', 'image/bmp']
+// 预览只认位图图片和 PDF：SVG 只下载（后端同口径——SVG 是能在同源页面里执行脚本的 XML 文档）
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp']
 
 function isPreviewable(contentType: string): boolean {
   return IMAGE_TYPES.includes(contentType) || contentType === 'application/pdf'

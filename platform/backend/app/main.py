@@ -53,6 +53,7 @@ from .routers import (
     versions,
 )
 from .services.scheduler import scheduler_service
+from .core.body_limit import BodySizeLimit
 
 app = FastAPI(
     title="fin-ui-test 平台",
@@ -73,6 +74,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 请求体大小上限（core/body_limit.py，审计 SEC-10）：上传接口只管单个文件的大小，而表单解析
+# 在路由之前就把整个请求体收下了。这里在读的时候数着字节数，超了立刻停、回 413。
+# 上限 = 单个文件的上限 + 1MB 的表单开销；调大 MAX_UPLOAD_SIZE_MB 时，前面 nginx 的
+# client_max_body_size 要跟着调
+_MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50"))
+app.add_middleware(BodySizeLimit, max_bytes=(_MAX_UPLOAD_MB + 1) * 1024 * 1024)
 
 
 @app.exception_handler(RequestValidationError)

@@ -982,7 +982,10 @@ def create_file_record(
     storage_path: str,
     category_id: int | None,
     user_id: int | None,
+    write_physical=None,
 ) -> models.TestFile:
+    """建文件记录；write_physical（落盘回调）给了就「flush 出主键 → 落盘 → 提交」：
+    项目/分类不对时 flush 就炸（磁盘上还什么都没写），落盘失败时事务回滚（库里不留孤儿记录）"""
     obj = models.TestFile(
         project_id=project_id,
         category_id=category_id,
@@ -997,6 +1000,13 @@ def create_file_record(
         updated_by=user_id,
     )
     db.add(obj)
+    try:
+        db.flush()
+        if write_physical is not None:
+            write_physical()
+    except BaseException:
+        db.rollback()
+        raise
     db.commit()
     db.refresh(obj)
     return obj

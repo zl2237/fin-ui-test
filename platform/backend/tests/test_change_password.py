@@ -25,6 +25,9 @@ class FakeDb:
     def commit(self):
         self.committed = True
 
+    def refresh(self, obj):
+        pass  # 路由改密后 db.refresh(current) 取新令牌版本：桩无需动作
+
 
 def _make_user(password="admin123", must_change=True):
     """构造带真实密码哈希的 fake user"""
@@ -81,7 +84,8 @@ class TestChangePassword:
 
         result = change_password(data, user, db)
 
-        assert result == {"message": "密码修改成功"}
+        assert result["message"] == "密码修改成功"
+        assert "token" in result  # 改密作废旧令牌（令牌版本 +1），响应带新令牌
         assert db.committed is True
         assert user.must_change_password is False
         # 新密码能验证通过
@@ -142,13 +146,14 @@ class TestChangePassword:
         assert user.must_change_password is False
 
     def test_non_default_admin_not_required_to_change(self):
-        """非默认 admin 用户 must_change_password=False 时也能正常改密"""
+        """非默认 admin 用户 must_change_password=False 时也能正常改密（SEC-06：要验当前密码）"""
         user = _make_user(password="userPass1", must_change=False)
         db = FakeDb()
-        data = ChangePasswordRequest(new_password="newUserPass2")
+        data = ChangePasswordRequest(current_password="userPass1", new_password="newUserPass2")
 
         result = change_password(data, user, db)
 
-        assert result == {"message": "密码修改成功"}
+        assert result["message"] == "密码修改成功"
+        assert "token" in result  # 改密作废旧令牌，响应带新令牌
         assert user.must_change_password is False  # 本来就是 False
         assert auth.verify_password("newUserPass2", user.password_hash) is True

@@ -18,6 +18,7 @@ from app.crud import (
     ensure_file_category_by_name,
     query_files_for_batch,
 )
+from app.services import file_helpers as fh
 
 
 @pytest.fixture()
@@ -209,3 +210,92 @@ def save_screenshot_none_project(db, monkeypatch, tmp_path):
     monkeypatch.setattr(file_helpers, "UPLOAD_ROOT", str(tmp_path))
     from app.services.ui_runtime import save_screenshot_file
     return save_screenshot_file(db, None, b"x", "x.png", user_id=7)
+
+
+# ============ file_helpers：类型判定 / 流式哈希 / 原子落盘（审计 SEC-10） ============
+
+class TestContentTypeFor:
+    """类型按扩展名定，不信客户端声明的 Content-Type"""
+
+    def test_known_extensions_map_to_canonical_types(self):
+        assert fh.content_type_for("报表.csv") == "text/csv"
+        assert fh.content_type_for("a.PNG") == "image/png"
+        assert fh.content_type_for("data.zip") == "application/zip"
+
+    def test_unknown_or_extensionless_is_octet_stream(self):
+        assert fh.content_type_for("noext") == fh.OCTET_STREAM
+        assert fh.content_type_for("weird.xyz") == fh.OCTET_STREAM
+
+    def test_web_pages_and_svg_are_refused(self):
+        for name in ("page.html", "page.htm", "logo.svg", "page.SVGZ", "saved.mht"):
+            with pytest.raises(fh.UnsupportedFileType):
+                fh.content_type_for(name)
+
+
+class TestDigestAndSize:
+    def test_streaming_hash_matches_oneshot(self):
+        import io
+        data = b"x" * (fh._CHUNK + 12345)  # 跨块
+        sha, size = fh.digest_and_size(io.BytesIO(data))
+        assert size == len(data)
+        assert sha == hashlib.sha256(data).hexdigest()
+
+    def test_limit_stops_reading_with_file_too_large(self):
+        import io
+        with pytest.raises(fh.FileTooLarge):
+            fh.digest_and_size(io.BytesIO(b"x" * 100), limit=50)
+
+    def test_exactly_at_limit_passes(self):
+        import io
+        sha, size = fh.digest_and_size(io.BytesIO(b"x" * 50), limit=50)
+        assert size == 50
+
+
+class TestStorePhysicalFile:
+    def test_writes_file_atomically(self, tmp_path):
+        import io
+        target = tmp_path / "sub" / "f.bin"
+        fh.store_physical_file(io.BytesIO(b"hello"), target)
+        assert target.read_bytes() == b"hello"
+        # 临时文件已被替换掉，目录里不留 .upload-*
+        assert not list(tmp_path.glob(".upload-*"))
+
+    def test_failed_write_leaves_no_partial_target(self, tmp_path):
+        import io
+
+        class Broken:
+            """读一半就报 IO 错的源流：模拟传输中途失败（落盘失败 → 无半截目标文件）"""
+
+            def __init__(self):
+                self._reads = 0
+
+            def read(self, n=-1):
+                self._reads += 1
+                if self._reads == 1:
+                    return b"hello"
+                raise OSError("disk full")
+
+        target = tmp_path / "f.bin"
+        with pytest.raises(OSError):
+            fh.store_physical_file(Broken(), target)
+        assert not target.exists()
+        assert not list(tmp_path.glob(".upload-*"))
+
+
+class TestCreateFileRecordWritePhysical:
+    """路由层上传改为「flush 出主键 → 落盘 → 提交」：落盘失败不留孤儿记录"""
+
+    def test_write_physical_failure_rolls_back_record(self, db):
+        import pytest
+
+        def boom():
+            raise OSError("disk full")
+
+        with pytest.raises(OSError):
+            create_file_record(
+                db, project_id=1, name="a.png", original_name="a.png",
+                content_type="image/png", size=1, sha256="ab" * 32,
+                storage_path="files/ab/" + "ab" * 32, category_id=None,
+                user_id=1, write_physical=boom,
+            )
+        assert db.query(models.TestFile).count() == 0

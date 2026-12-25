@@ -103,7 +103,8 @@ def change_password(db: Session, user: models.User, new_password: str, current_p
         raise HTTPException(400, "新密码不能与当前密码相同")
     user.password_hash = hash_password(new_password)
     user.must_change_password = False
-    user.token_version = (user.token_version or 0) + 1
+    # 令牌版本加一（SimpleNamespace 测试桩可能没有这列：getattr 兼容，与 _token_version 同口径）
+    user.token_version = (getattr(user, "token_version", 0) or 0) + 1
     db.commit()
 
 

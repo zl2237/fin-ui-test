@@ -4,9 +4,9 @@
 - 物理目录：{UPLOAD_ROOT}/files/{sha256前2位}/{sha256}（默认 backend/uploads/files）
 - 去重：同项目同 sha256 复用物理文件，ref_count 累加
 - 删除：ref_count - 1，归零时删除物理文件
-- 预览：图片/PDF 直接流式返回，其他类型仅下载
+- 预览：位图图片/PDF 直接流式返回，其他类型仅下载（SVG 只下载）
+- 类型：按扩展名定，不信客户端声明的 Content-Type；网页、SVG 不收
 """
-import hashlib
 import os
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -17,40 +17,52 @@ from .. import crud, models, schemas
 from ..auth import get_current_user
 from ..database import get_db
 from ..services.file_helpers import (
+    FileTooLarge,
+    UnsupportedFileType,
     build_storage_path as _build_storage_path,
-)
-from ..services.file_helpers import (
+    content_type_for as _content_type_for,
+    digest_and_size as _digest_and_size,
     is_previewable as _is_previewable,
-)
-from ..services.file_helpers import (
     resolve_physical_path as _resolve_physical_path,
+    store_physical_file as _store_physical_file,
 )
 
 router = APIRouter(prefix="/api/files", tags=["文件中心"])
 
 _MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "50"))
+_MB = 1024 * 1024
 
 
 # ============ 文件上传 ============
 @router.post("/upload", response_model=schemas.FileOut)
-async def upload_file(
+def upload_file(
     project_id: int = Query(..., description="所属项目ID"),
     file: UploadFile = File(...),
     category_id: int | None = Query(None, description="分类ID"),
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
-    """上传单个文件，sha256 去重，同项目同内容复用物理文件"""
-    content = await file.read()
-    size = len(content)
-    if size > _MAX_UPLOAD_SIZE_MB * 1024 * 1024:
+    """上传单个文件，sha256 去重，同项目同内容复用物理文件。
+
+    类型按扩展名定，不信客户端声明的 Content-Type：网页和 SVG 不收；认识的扩展名记标准类型，
+    其余（含没有扩展名的）按二进制流存。单个文件的大小上限是 MAX_UPLOAD_SIZE_MB（默认 50），
+    整个请求体另有一道上限，超了在解析表单时就被拦下（core/body_limit.py）。
+    """
+    original_name = (file.filename or "").strip() or "unnamed"
+    try:
+        content_type = _content_type_for(original_name)
+    except UnsupportedFileType as e:
+        raise HTTPException(400, f"不支持上传网页或 SVG 文件（{e.extension}）")
+
+    max_bytes = _MAX_UPLOAD_SIZE_MB * _MB
+    if file.size is not None and file.size > max_bytes:      # 已经知道太大：一个字节都不读
+        raise HTTPException(400, f"文件过大（超过 {_MAX_UPLOAD_SIZE_MB}MB）")
+    try:
+        sha256, size = _digest_and_size(file.file, max_bytes)   # 边读边算：不把整个文件读进内存
+    except FileTooLarge:
         raise HTTPException(400, f"文件过大（超过 {_MAX_UPLOAD_SIZE_MB}MB）")
     if size == 0:
         raise HTTPException(400, "文件为空")
-
-    sha256 = hashlib.sha256(content).hexdigest()
-    content_type = file.content_type or "application/octet-stream"
-    original_name = file.filename or "unnamed"
 
     # 项目内同 sha256 已存在：ref_count + 1，不重新落盘
     existing = crud.get_file_by_sha256(db, project_id, sha256)
@@ -66,9 +78,10 @@ async def upload_file(
     # 落盘
     storage_path = _build_storage_path(sha256)
     physical = _resolve_physical_path(storage_path)
-    physical.parent.mkdir(parents=True, exist_ok=True)
-    if not physical.exists():
-        physical.write_bytes(content)
+
+    def write_physical():
+        file.file.seek(0)
+        _store_physical_file(file.file, physical)
 
     obj = crud.create_file_record(
         db,
@@ -81,6 +94,7 @@ async def upload_file(
         storage_path=storage_path,
         category_id=category_id,
         user_id=user.id,
+        write_physical=write_physical,
     )
     crud.fill_audit_names(db, obj)
     crud.log_operation(db, user, "upload", "file", obj.id, obj.name)

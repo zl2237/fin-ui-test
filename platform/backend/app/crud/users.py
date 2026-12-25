@@ -69,7 +69,7 @@ def update_role(db: Session, user: models.User, new_role: str, operator: models.
     user.role = new_role
     user.updated_by = operator.id
     if role_changed:
-        user.token_version = (user.token_version or 0) + 1
+        user.token_version = (getattr(user, "token_version", 0) or 0) + 1
     db.commit()
     db.refresh(user)
     crud.log_operation(db, operator, "update", "user", user.id, user.username, f"修改角色为{new_role}")
@@ -117,7 +117,7 @@ def update_user_info(db: Session, user: models.User, data, operator: models.User
         changes.append(f"部门 -> {new_department or '空'}")
     if user.role != data.role:
         user.role = data.role
-        user.token_version = (user.token_version or 0) + 1  # 角色变化作废已签发令牌
+        user.token_version = (getattr(user, "token_version", 0) or 0) + 1  # 角色变化作废已签发令牌
         changes.append(f"角色 -> {data.role}")
     user.updated_by = operator.id
     db.commit()
@@ -136,7 +136,7 @@ def reset_password(db: Session, user: models.User, new_password: str, operator: 
     user.updated_by = operator.id
     user.failed_count = 0
     user.locked_until = None
-    user.token_version = (user.token_version or 0) + 1
+    user.token_version = (getattr(user, "token_version", 0) or 0) + 1
     db.commit()
     crud.log_operation(db, operator, "update", "user", user.id, user.username, "重置密码")
 
