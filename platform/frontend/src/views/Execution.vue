@@ -527,7 +527,7 @@ const isProjectOwner = computed(() => {
 })
 const cleanupScopeText = computed(() =>
   isProjectOwner.value
-    ? `确认删除「${store.projects.find((p) => p.id === store.currentProjectId)?.name || '当前项目'}」${cleanupDays.value} 天前的执行记录？记录连同步骤、断言明细一起删除，此操作不可恢复`
+    ? `确认删除 ${cleanupDays.value} 天前「${store.projects.find((p) => p.id === store.currentProjectId)?.name || '当前项目'}」的所有执行记录？只算用例属于当前项目的记录，别的项目的用例引用了本项目接口的那些不在范围内；记录连同步骤、断言明细一起删除，此操作不可恢复`
     : `确认删除 ${cleanupDays.value} 天前的所有执行记录？范围是全部项目，记录连同步骤、断言明细一起删除，此操作不可恢复`,
 )
 

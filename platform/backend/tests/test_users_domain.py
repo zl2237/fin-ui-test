@@ -12,12 +12,16 @@ from app.crud import users as users_domain
 
 
 class FakeDb:
-    """first() 按队列消费；all() 返回空列表；count() 返回 admin_count"""
+    """first() 按队列消费；all() 返回空列表；count() 返回 admin_count；
+    update() 返回 handed_over（删人移交项目的行数）"""
 
-    def __init__(self, first_results=(), admin_count=2):
+    def __init__(self, first_results=(), admin_count=2, handed_over=0):
         self._queue = list(first_results)
         self.admin_count = admin_count
+        self.handed_over = handed_over
+        self.updated_projects = None
         self.added = []
+        self.deleted = []
         self.committed = 0
 
     def query(self, *_a, **_kw):
@@ -39,10 +43,17 @@ class FakeDb:
             def in_(self, *a):
                 return self
 
+            def update(self, values, **_kw):
+                db.updated_projects = values
+                return db.handed_over
+
         return _Q()
 
     def add(self, obj):
         self.added.append(obj)
+
+    def delete(self, obj):
+        self.deleted.append(obj)
 
     def commit(self):
         self.committed += 1
@@ -123,3 +134,17 @@ class TestDeleteUser:
             users_domain.delete_user(db, user, operator=_admin())
         assert e.value.status_code == 400
         assert "管理员" in e.value.detail
+
+    def test_delete_hands_owned_projects_to_operator(self):
+        """建过项目的成员被删：项目移交给操作的管理员，返回移交了几个"""
+        user = _make_user(uid=2, username="alice", role="member")
+        db = FakeDb(first_results=[user], handed_over=2)
+        count = users_domain.delete_user(db, user, operator=_admin())
+        assert count == 2
+        assert db.deleted == [user]
+        assert db.committed >= 1  # delete_user 本体一次，log_operation 内部可能再一次
+
+    def test_delete_without_projects_hands_over_zero(self):
+        user = _make_user(uid=3, username="bob", role="member")
+        db = FakeDb(first_results=[user], handed_over=0)
+        assert users_domain.delete_user(db, user, operator=_admin()) == 0
