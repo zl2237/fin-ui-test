@@ -1013,7 +1013,7 @@ async function onRemove(row: TestCase) {
   // 对齐 ApiManage 的删除交互：取消静默（不产生 unhandled rejection），失败有提示
   try {
     await ElMessageBox.confirm(
-      `确认删除用例「${row.name}」？其编排、绑定的数据集与定时任务将一并删除，此操作不可恢复`,
+      `确认删除用例「${row.name}」？它的编排、绑定的数据集、定时任务和执行记录（含报告）会一并删除，此操作不可恢复`,
       '删除用例',
       { type: 'warning', confirmButtonText: '删除' },
     )
