@@ -80,9 +80,11 @@
             重新执行
           </el-button>
           <!-- 断点续跑：从首个失败节点用当前配置+数据集重新执行（改参数调试的主路径）。
-               UI 用例不支持：续跑按节点头重放，而 UI 步骤有不可逆副作用（生成批次后按钮消失），重放必败 -->
+               UI 用例不支持：续跑按节点头重放，而 UI 步骤有不可逆副作用（生成批次后按钮消失），重放必败。
+               入口与后端同口径：摘要里有未执行节点清单的以清单为准，没有的看有没有没通过的步骤——
+               登录就失败的执行级报告（无步骤）不给一个点了只会回 400 的入口 -->
           <el-button
-            v-if="record?.status === 'failed' && !hasUiSteps"
+            v-if="record?.status === 'failed' && !hasUiSteps && resumable"
             size="small"
             type="warning"
             :loading="resuming"
@@ -640,6 +642,16 @@ async function onTerminate() {
 }
 
 const steps = computed<StepRecord[]>(() => record.value?.steps ?? [])
+
+// 续跑入口与后端同口径（replay_service.resume_execution_async 的 400 语义）：
+// summary.leftover 有未执行节点 → 可续；否则看有没有未通过的步骤。两者皆无不可续
+const resumable = computed(() => {
+  if (!record.value) return false
+  const leftover = (record.value.summary as Record<string, unknown> | null)?.leftover
+  if (Array.isArray(leftover) && leftover.length) return true
+  return steps.value.some((s) => s.status !== 'success')
+})
+
 const currentStep = computed<StepRecord | null>(() =>
   steps.value.find((s) => s.id === currentStepId.value) ?? null
 )

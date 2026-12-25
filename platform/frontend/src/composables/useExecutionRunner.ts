@@ -10,7 +10,7 @@
  * - runWithFeedback：单用例完整体验（执行→进度消息→轮询→三态 favicon→结果提示）
  * - pollUntilDone：纯轮询到终态（批量/数据驱动的 Promise.all 汇总用）
  * - refreshWhileRunning：running 态自刷新循环（列表/详情页）；fetcher 返回 false
- *   或抛错即停；返回 stop() 供主动终止
+ *   即停（抛错不算停，连续失败到上限才停）；返回 stop() 供主动终止
  */
 import { onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -28,6 +28,8 @@ export interface PollOptions {
   interval?: number
   /** 最大轮询次数，缺省 300（2s 间隔约 10 分钟） */
   maxPolls?: number
+  /** 自刷新连续失败几次后停（refreshWhileRunning），缺省 5 */
+  maxFailures?: number
 }
 
 export function useExecutionRunner() {
@@ -185,20 +187,28 @@ export function useExecutionRunner() {
   }
 
   /**
-   * running 态自刷新循环：每隔 interval 执行一次 fetcher；fetcher 返回 false
-   * 或抛错即静默停止（刷新失败由调用方的加载逻辑兜底）。返回 stop()。
+   * running 态自刷新循环：每隔 interval 执行一次 fetcher；fetcher 返回 false 即停。
+   * 返回 stop()。「还要不要继续」由调用方的 fetcher 决定（应基于 isExecutionActive）。
+   *
+   * fetcher 抛错不算停：服务重启的那几秒接口会连不上，一次失败就停的话，页面会一直
+   * 停在「执行中」，再也刷不到重启之后的终态。失败的那一拍保留已有数据，
+   * 下一拍再试；连续失败到 maxFailures（缺省 5 次）才停，之后靠用户手动刷新。
    */
   function refreshWhileRunning(fetcher: () => Promise<boolean>, opts: PollOptions = {}): () => void {
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | null = null
+    let failures = 0
     const tick = async () => {
       if (stopped) return
+      let still = false
       try {
-        const still = await fetcher()
-        if (!stopped && still) timer = track(setTimeout(tick, opts.interval ?? 3000))
+        still = await fetcher()
+        failures = 0
       } catch {
-        stopped = true
+        failures += 1
+        still = failures < (opts.maxFailures ?? 5)
       }
+      if (!stopped && still) timer = track(setTimeout(tick, opts.interval ?? 3000))
     }
     timer = track(setTimeout(tick, opts.interval ?? 3000))
     return () => {
