@@ -1,14 +1,46 @@
 <template>
   <el-dialog v-model="visible" title="AI 生成用例" width="640px" :close-on-click-modal="false" @closed="onClosed">
-    <!-- 未配置 LLM：引导先去配置 -->
-    <el-alert v-if="llmChecked && !hasLlm" type="warning" :closable="false" class="mb12">
-      <template #title>
-        本项目尚未配置 LLM（AI 探索需要大模型驱动）
-        <el-button type="primary" link @click="goLlmConfig">去配置</el-button>
-      </template>
-    </el-alert>
+    <!-- 模型配置（项目级）：唯一服务对象就是 AI 生成，收进弹窗不再设独立页面。
+         未配置时自动展开；已配置时收起，点「模型配置」可再展开修改 -->
+    <div class="cfg-head">
+      <el-tag v-if="llmChecked && hasLlm" type="success" size="small" effect="plain">
+        {{ cfg.model_name || '已配置' }}
+      </el-tag>
+      <el-tag v-else-if="llmChecked" type="warning" size="small" effect="plain">未配置模型</el-tag>
+      <el-button link type="primary" size="small" @click="cfgOpen = !cfgOpen">
+        {{ cfgOpen ? '收起配置' : '模型配置' }}
+      </el-button>
+    </div>
+    <el-collapse-transition>
+      <div v-show="cfgOpen" class="cfg-panel">
+        <el-alert type="info" :closable="false" class="mb12"
+                  title="browser-use Agent 需要大模型驱动。Key 仅保存到平台数据库，接口回显一律脱敏。" />
+        <el-form v-loading="cfgLoading" label-position="top" class="cfg-form">
+          <el-form-item label="服务商">
+            <el-select v-model="cfg.provider" style="width: 100%">
+              <el-option label="DeepSeek" value="deepseek" />
+              <el-option label="OpenAI 兼容端点" value="openai_compatible" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="模型名">
+            <el-input v-model="cfg.model_name" placeholder="deepseek-chat / deepseek-reasoner" />
+          </el-form-item>
+          <el-form-item label="API 地址">
+            <el-input v-model="cfg.base_url" placeholder="https://api.deepseek.com/v1" />
+          </el-form-item>
+          <el-form-item label="API Key">
+            <el-input v-model="cfg.api_key" type="password" show-password
+                      :placeholder="keyMasked ? `已保存（${keyMasked}），重新输入可更换` : 'sk-...'" />
+          </el-form-item>
+          <el-form-item label="启用">
+            <el-switch v-model="cfg.enabled" />
+          </el-form-item>
+          <el-button type="primary" :loading="cfgSaving" @click="saveCfg">保存配置</el-button>
+        </el-form>
+      </div>
+    </el-collapse-transition>
 
-    <el-form v-else label-position="top">
+    <el-form v-if="llmChecked" label-position="top">
       <el-form-item label="测试任务（自然语言）" required>
         <el-input v-model="form.task" type="textarea" :rows="4" maxlength="2000" show-word-limit
                   placeholder="例：测试登录功能：用正确账号登录，验证跳转到工作台首页并截图" />
@@ -58,8 +90,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { aiGenerationApi, envApi, llmConfigApi, type AiGeneration, type Environment } from '@/api'
 import { useAppStore } from '@/stores'
@@ -67,7 +98,6 @@ import { useAppStore } from '@/stores'
 const emit = defineEmits<{ (e: 'generated', caseId: number): void }>()
 const visible = defineModel<boolean>({ default: false })
 const store = useAppStore()
-const router = useRouter()
 
 const llmChecked = ref(false)
 const hasLlm = ref(false)
@@ -77,6 +107,71 @@ const submitting = ref(false)
 const record = ref<AiGeneration | null>(null)
 const confirmed = ref(false)
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+
+// ===== 模型配置（收进弹窗的项目级配置） =====
+const cfgOpen = ref(false)
+const cfgLoading = ref(false)
+const cfgSaving = ref(false)
+const keyMasked = ref('')
+const cfg = reactive({
+  provider: 'deepseek',
+  model_name: 'deepseek-chat',
+  base_url: 'https://api.deepseek.com/v1',
+  api_key: '',
+  enabled: true,
+})
+
+async function loadCfg() {
+  const pid = store.currentProjectId
+  if (!pid) return
+  cfgLoading.value = true
+  try {
+    const saved = await llmConfigApi.get(pid)
+    if (saved) {
+      cfg.provider = saved.provider
+      cfg.model_name = saved.model_name
+      cfg.base_url = saved.base_url
+      cfg.enabled = saved.enabled
+      keyMasked.value = saved.api_key_masked || ''
+    } else {
+      keyMasked.value = ''
+    }
+  } catch (e: any) {
+    ElMessage.error(e.message || '模型配置加载失败')
+  } finally {
+    cfgLoading.value = false
+  }
+}
+
+async function saveCfg() {
+  const pid = store.currentProjectId
+  if (!pid) return
+  if (!cfg.api_key.trim() && !keyMasked.value) {
+    ElMessage.warning('请填写 API Key')
+    return
+  }
+  cfgSaving.value = true
+  try {
+    const saved = await llmConfigApi.save(pid, {
+      project_id: pid,
+      provider: cfg.provider,
+      model_name: cfg.model_name.trim() || 'deepseek-chat',
+      base_url: cfg.base_url.trim() || 'https://api.deepseek.com/v1',
+      // 未重新输入 key 时提交掩码占位会被后端拒绝；这里按「重置 Key」语义提交（保存即覆盖）
+      api_key: cfg.api_key.trim() || `${keyMasked.value}`,
+      enabled: cfg.enabled,
+    })
+    keyMasked.value = saved.api_key_masked || ''
+    cfg.api_key = ''
+    hasLlm.value = !!saved.enabled
+    ElMessage.success('已保存')
+    cfgOpen.value = false
+  } catch (e: any) {
+    ElMessage.error(e.message || '保存失败')
+  } finally {
+    cfgSaving.value = false
+  }
+}
 
 watch(visible, (v) => {
   if (!v) return
@@ -90,11 +185,22 @@ async function loadBase() {
   if (!pid) return
   llmChecked.value = false
   try {
-    const [cfg, envList] = await Promise.all([
+    const [saved, envList] = await Promise.all([
       llmConfigApi.get(pid),
       envApi.list(pid),
     ])
-    hasLlm.value = !!(cfg && cfg.enabled)
+    hasLlm.value = !!(saved && saved.enabled)
+    if (saved) {
+      cfg.provider = saved.provider
+      cfg.model_name = saved.model_name
+      cfg.base_url = saved.base_url
+      cfg.enabled = saved.enabled
+      keyMasked.value = saved.api_key_masked || ''
+    } else {
+      keyMasked.value = ''
+    }
+    // 未配置：就地展开配置区，动线最短
+    cfgOpen.value = !hasLlm.value
     envs.value = envList
     if (envList.length && form.value.env_id === undefined) {
       form.value.env_id = envList[0].id
@@ -166,11 +272,6 @@ function statusText(s: string) {
   return s === 'success' ? '生成成功' : s === 'failed' ? '生成失败' : 'AI 探索中…'
 }
 
-function goLlmConfig() {
-  visible.value = false
-  router.push('/llm-config')
-}
-
 function onClosed() {
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null }
 }
@@ -178,4 +279,18 @@ function onClosed() {
 
 <style scoped>
 .mb12 { margin-bottom: 12px; }
+.cfg-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.cfg-panel {
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius-md, 8px);
+  padding: 12px 16px 16px;
+  margin-bottom: 12px;
+}
+.cfg-form { max-width: 100%; }
 </style>

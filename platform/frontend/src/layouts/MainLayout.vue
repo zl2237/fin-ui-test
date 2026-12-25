@@ -116,10 +116,6 @@
             <el-icon><Key /></el-icon>
             <template #title><span>API 密钥</span></template>
           </el-menu-item>
-          <el-menu-item index="/llm-config">
-            <el-icon><Cpu /></el-icon>
-            <template #title><span>AI 生成配置</span></template>
-          </el-menu-item>
           <el-menu-item v-if="store.user?.role === 'admin'" index="/users">
             <el-icon><UserFilled /></el-icon>
             <template #title><span>用户管理</span></template>
@@ -604,7 +600,7 @@
 import { onMounted, onBeforeUnmount, ref, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox, ElMessage } from 'element-plus'
-import { Share, Setting, Histogram, UserFilled, SwitchButton, List, Folder, Files, Sunny, Moon, Monitor, Search, HomeFilled, ArrowRight, Lock, DataLine, Close, ArrowDown, Avatar, FullScreen, Check, Collection, Key, QuestionFilled, Aim, Grid, Lightning, Operation, Suitcase, Cpu } from '@element-plus/icons-vue'
+import { Share, Setting, Histogram, UserFilled, SwitchButton, List, Folder, Files, Sunny, Moon, Monitor, Search, HomeFilled, ArrowRight, Lock, DataLine, Close, ArrowDown, Avatar, FullScreen, Check, Collection, Key, QuestionFilled, Aim, Grid, Lightning, Operation, Suitcase } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores'
 import { useTabStore, type TabItem } from '@/stores/tabs'
 import { authApi, customActionApi, uiActionDocApi, type CustomAction, type UiActionDoc } from '@/api'
@@ -1160,15 +1156,15 @@ onMounted(async () => {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 12px 16px 4px;
+  padding: 10px 12px 2px;
   margin-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 /* 头像定位容器（原持续涟漪装饰已删：动效只留功能反馈） */
 .avatar-ripple {
   position: relative;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   flex-shrink: 0;
 }
 /* 头像上传中角标（原 avatarUploading 状态从未在模板使用） */
@@ -1198,17 +1194,17 @@ onMounted(async () => {
   }
 }
 .dev-avatar {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
   object-fit: cover;
   flex-shrink: 0;
   border: 2px solid rgba(255, 255, 255, 0.3);
   cursor: pointer;
-  transition: transform 3s cubic-bezier(0.25, 0.8, 0.25, 1), box-shadow 0.3s ease, border-color 0.3s ease;
+  transition: transform 0.3s var(--app-ease), box-shadow 0.3s ease, border-color 0.3s ease;
 }
 .dev-avatar:hover {
-  transform: scale(1.15) rotate(360deg);
+  transform: scale(1.12) rotate(360deg);
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
   border-color: #fff;
 }
@@ -1219,7 +1215,7 @@ onMounted(async () => {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
   font-weight: 600;
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
 }
 /* 顶部用户菜单头像 */
 .user-avatar {
@@ -1233,9 +1229,10 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px 18px;
+  padding: 6px 12px 14px;
   font-weight: 600;
-  font-size: 16px;
+  font-size: var(--fs-lg);
+  letter-spacing: -0.01em;
   white-space: nowrap;
   color: #fff;
 }
@@ -1270,10 +1267,13 @@ onMounted(async () => {
 }
 :deep(.nav-menu .el-menu-item),
 :deep(.nav-menu .el-sub-menu__title) {
+  height: 34px;
+  line-height: 34px;
   border-radius: var(--app-radius-sm);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
+  font-size: var(--fs-sm);
   color: rgba(255, 255, 255, 0.75);
-  transition: background 0.18s ease, color 0.18s ease;
+  transition: background 0.18s var(--app-ease), color 0.18s var(--app-ease);
 }
 :deep(.nav-menu .el-menu-item:hover),
 :deep(.nav-menu .el-sub-menu__title:hover) {
@@ -1311,7 +1311,7 @@ onMounted(async () => {
 }
 :deep(.nav-menu .el-menu--inline .el-menu-item) {
   color: rgba(255, 255, 255, 0.75);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 :deep(.nav-menu .el-menu--inline .el-menu-item:hover) {
   background: rgba(255, 255, 255, 0.1);

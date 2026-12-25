@@ -1,0 +1,3 @@
+# 开发/测试专用依赖（生产部署不装；CI 的 backend-check 会一并安装）
+# starlette 的 TestClient 需要 httpx：test_body_limit.py 用它钉住请求体上限行为
+httpx>=0.27
