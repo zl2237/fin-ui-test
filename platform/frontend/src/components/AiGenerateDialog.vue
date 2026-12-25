@@ -1,5 +1,8 @@
 <template>
   <el-dialog v-model="visible" title="AI 生成用例" width="640px" :close-on-click-modal="false" @closed="onClosed">
+    <el-tabs v-model="tab">
+      <!-- 发起生成 -->
+      <el-tab-pane label="发起生成" name="create">
     <!-- 模型配置（项目级）：唯一服务对象就是 AI 生成，收进弹窗不再设独立页面。
          未配置时自动展开；已配置时收起，点「模型配置」可再展开修改 -->
     <div class="cfg-head">
@@ -78,11 +81,61 @@
       </el-alert>
       <el-input v-if="record.status === 'success'" type="textarea" :rows="6" readonly :model-value="stepsPreview" />
     </div>
+      </el-tab-pane>
+
+      <!-- 生成记录：弹窗关闭/接口下发的任务也能跟踪、取消、转正 -->
+      <el-tab-pane name="records">
+        <template #label>
+          生成记录
+          <el-badge v-if="aiRunningCount" :value="aiRunningCount" type="warning" class="rec-badge" />
+        </template>
+        <div class="rec-head">
+          <span v-if="aiRunningCount" class="rec-running">
+            <el-icon class="is-loading"><Loading /></el-icon>
+            {{ aiRunningCount }} 个探索进行中（每 5 秒自动刷新）
+          </span>
+          <el-button link size="small" @click="loadRecords">刷新</el-button>
+        </div>
+        <el-table :data="aiRecords" size="small" class="rec-table" empty-text="暂无生成记录">
+          <el-table-column label="时间" width="88">
+            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
+          </el-table-column>
+          <el-table-column label="任务 / 用例" min-width="150">
+            <template #default="{ row }">
+              <el-link v-if="row.case_id" type="primary"
+                       @click="openCase(row.case_id)">{{ row.case_name }}</el-link>
+              <EllipsisTip v-else :text="row.task" :max-lines="1" />
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="96">
+            <template #default="{ row }">
+              <el-tag :type="statusTagType(row.status)" size="small" effect="plain">{{ statusText(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="步骤/耗时" width="90">
+            <template #default="{ row }">
+              {{ row.steps_used != null ? `${row.steps_used} 步` : '' }}
+              {{ row.duration_s != null ? `/${row.duration_s}s` : '' }}
+              <span v-if="row.steps_used == null && row.duration_s == null">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="96" align="center">
+            <template #default="{ row }">
+              <el-button v-if="row.status === 'running'" link type="danger" size="small" @click="onCancelAi(row)">取消</el-button>
+              <el-button v-else-if="row.status === 'success' && row.case_id"
+                         link type="primary" size="small" @click="onConfirmAi(row)">转正</el-button>
+              <EllipsisTip v-else-if="row.status === 'failed'" :text="row.error || '探索失败'" :max-lines="1" />
+              <span v-else-if="row.status === 'cancelled'" class="rec-hint">已取消</span>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+    </el-tabs>
 
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
-      <el-button v-if="!record" type="primary" :loading="submitting" :disabled="!hasLlm" @click="submit">开始生成</el-button>
-      <el-button v-if="record?.status === 'success'" type="warning" :disabled="confirmed" @click="confirmCase">
+      <el-button v-if="tab === 'create' && !record" type="primary" :loading="submitting" :disabled="!hasLlm" @click="submit">开始生成</el-button>
+      <el-button v-if="tab === 'create' && record?.status === 'success'" type="warning" :disabled="confirmed" @click="confirmCase">
         {{ confirmed ? '已转正' : '转正该用例' }}
       </el-button>
     </template>
@@ -91,14 +144,20 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Loading } from '@element-plus/icons-vue'
 import { aiGenerationApi, envApi, llmConfigApi, type AiGeneration, type Environment } from '@/api'
 import { useAppStore } from '@/stores'
+import { formatTime } from '@/utils/format'
+import EllipsisTip from '@/components/EllipsisTip.vue'
 
 const emit = defineEmits<{ (e: 'generated', caseId: number): void }>()
 const visible = defineModel<boolean>({ default: false })
 const store = useAppStore()
+const router = useRouter()
 
+const tab = ref<'create' | 'records'>('create')
 const llmChecked = ref(false)
 const hasLlm = ref(false)
 const envs = ref<Environment[]>([])
@@ -177,8 +236,70 @@ watch(visible, (v) => {
   if (!v) return
   record.value = null
   confirmed.value = false
+  tab.value = 'create'
   void loadBase()
+  void loadRecords()
 })
+
+// ===== 生成记录：进度跟踪 + 取消 + 转正（弹窗关闭/接口下发的任务也可见） =====
+const aiRecords = ref<AiGeneration[]>([])
+const aiRunningCount = computed(() => aiRecords.value.filter(r => r.status === 'running').length)
+let recTimer: ReturnType<typeof setInterval> | null = null
+
+async function loadRecords() {
+  const pid = store.currentProjectId
+  if (!pid) return
+  try {
+    aiRecords.value = await aiGenerationApi.list(pid)
+  } catch {
+    // 记录加载失败不打断弹窗主流程
+  } finally {
+    if (recTimer) { clearInterval(recTimer); recTimer = null }
+    if (aiRecords.value.some(r => r.status === 'running')) {
+      recTimer = setInterval(loadRecords, 5000)  // 有探索进行中时 5s 轮询
+    }
+  }
+}
+
+async function onCancelAi(row: AiGeneration) {
+  try {
+    await ElMessageBox.confirm(
+      '确定终止这次浏览器探索吗？正在消耗的 token 会立即停止，草稿不会生成。',
+      '终止 AI 探索',
+      { confirmButtonText: '终止', cancelButtonText: '继续探索', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    const res = await aiGenerationApi.cancel(row.id)
+    ElMessage.success(res.message)
+    loadRecords()
+  } catch (e: any) {
+    ElMessage.warning(e.message || '取消失败')
+  }
+}
+
+async function onConfirmAi(row: AiGeneration) {
+  try {
+    const res = await aiGenerationApi.confirm(row.id)
+    ElMessage.success(res.message)
+    emit('generated', res.case_id)  // 让用例列表刷新
+    loadRecords()
+  } catch (e: any) {
+    ElMessage.warning(e.message || '转正失败')
+  }
+}
+
+function openCase(caseId: number) {
+  visible.value = false
+  router.push(`/cases/designer/${caseId}`)
+}
+
+function onClosed() {
+  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null }
+  if (recTimer) { clearInterval(recTimer); recTimer = null }
+}
 
 async function loadBase() {
   const pid = store.currentProjectId
@@ -274,10 +395,6 @@ function statusText(s: string) {
   if (s === 'cancelled') return '已取消'
   return 'AI 探索中…'
 }
-
-function onClosed() {
-  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null }
-}
 </script>
 
 <style scoped>
@@ -296,4 +413,21 @@ function onClosed() {
   margin-bottom: 12px;
 }
 .cfg-form { max-width: 100%; }
+.rec-badge { margin-left: 4px; vertical-align: middle; }
+.rec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.rec-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs, 12px);
+  color: var(--app-warning, #e6a23c);
+}
+.rec-hint { font-size: var(--fs-xs, 12px); color: var(--app-text-secondary, #909399); }
+.rec-table { max-height: 380px; }
 </style>

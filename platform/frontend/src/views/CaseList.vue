@@ -62,55 +62,6 @@
       </div>
     </Transition>
 
-    <!-- AI 生成记录：探索进度与草稿转正入口（弹窗关闭或接口下发后仍可跟踪） -->
-    <div class="panel ai-records-panel">
-      <div class="ai-records-head" @click="aiRecordsOpen = !aiRecordsOpen">
-        <el-icon class="ai-records-arrow" :class="{ open: aiRecordsOpen }"><ArrowDown /></el-icon>
-        <span class="ai-records-title">AI 生成记录</span>
-        <span v-if="aiRunningCount" class="ai-records-running">
-          <el-icon class="is-loading"><Loading /></el-icon>
-          {{ aiRunningCount }} 个探索进行中
-        </span>
-        <el-button link size="small" class="ai-records-refresh" @click.stop="loadAiRecords">刷新</el-button>
-      </div>
-      <el-collapse-transition>
-        <el-table v-show="aiRecordsOpen" :data="aiRecords" size="small">
-          <el-table-column label="时间" width="150">
-            <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
-          </el-table-column>
-          <el-table-column label="任务 / 生成用例" min-width="240">
-            <template #default="{ row }">
-              <el-link v-if="row.case_id" type="primary"
-                       @click="router.push(`/cases/designer/${row.case_id}`)">{{ row.case_name }}</el-link>
-              <EllipsisTip v-else :text="row.task" :max-lines="1" />
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" width="140">
-            <template #default="{ row }">
-              <el-tag :type="aiStatusType(row.status)" size="small" effect="plain">{{ aiStatusText(row) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="步骤" width="70">
-            <template #default="{ row }">{{ row.steps_used ?? '—' }}</template>
-          </el-table-column>
-          <el-table-column label="耗时" width="80">
-            <template #default="{ row }">{{ row.duration_s != null ? `${row.duration_s}s` : '—' }}</template>
-          </el-table-column>
-          <el-table-column label="说明 / 操作" min-width="180">
-            <template #default="{ row }">
-              <EllipsisTip v-if="row.status === 'failed'" :text="row.error || '探索失败'" :max-lines="1" />
-              <el-button v-else-if="row.status === 'running'"
-                         link type="danger" size="small" @click="onCancelAi(row)">取消</el-button>
-              <el-button v-else-if="row.status === 'success' && row.case_id"
-                         link type="primary" size="small" @click="onConfirmAi(row)">转正</el-button>
-              <span v-else-if="row.status === 'cancelled'" class="ai-records-hint">{{ row.error || '已取消' }}</span>
-              <span v-else class="ai-records-hint">完成后生成草稿用例</span>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-collapse-transition>
-    </div>
-
     <!-- 左分组导航 + 右组内列表（master-detail）；页面级加载遮罩 -->
     <div v-loading="loading" class="group-layout">
       <aside class="group-side">
@@ -578,8 +529,8 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick, toRef } from 'v
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import Sortable from 'sortablejs'
-import { Rank, Folder, CaretRight, Search, WarningFilled, Timer, ArrowDown, EditPen, VideoPlay, Grid, MoreFilled, Loading } from '@element-plus/icons-vue'
-import { caseApi, caseGroupApi, userApi, scheduleApi, aiGenerationApi, type TestCase, type CaseGroup, type SimpleUser, type TestSchedule, type SheetSelectionIn, type AiGeneration } from '@/api'
+import { Rank, Folder, CaretRight, Search, WarningFilled, Timer, ArrowDown, EditPen, VideoPlay, Grid, MoreFilled } from '@element-plus/icons-vue'
+import { caseApi, caseGroupApi, userApi, scheduleApi, type TestCase, type CaseGroup, type SimpleUser, type TestSchedule, type SheetSelectionIn } from '@/api'
 import { useAppStore } from '@/stores'
 import { formatTime, formatRelativeTime, execStatusText, execStatusType, fileTimestamp } from '@/utils/format'
 import { useGroupedTable, setGroupSwitchNotifier } from '@/composables/useGroupedTable'
@@ -1189,83 +1140,18 @@ watch(() => store.currentProjectId, () => {
   load()
   loadGroups()
   loadSchedules()
-  loadAiRecords()
 })
 onMounted(() => {
   load()
   loadGroups()
   loadUsers()
   loadSchedules()
-  loadAiRecords()
   window.addEventListener('keydown', onGlobalKey)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onGlobalKey)
   // 执行轮询定时器由 useExecutionRunner 统一清理
-  if (aiPollTimer) { clearInterval(aiPollTimer); aiPollTimer = null }
 })
-
-// ===== AI 生成记录：进度跟踪 + 草稿转正（弹窗关闭/接口下发后仍可见） =====
-const aiRecords = ref<AiGeneration[]>([])
-const aiRecordsOpen = ref(false)
-const aiRunningCount = computed(() => aiRecords.value.filter(r => r.status === 'running').length)
-let aiPollTimer: ReturnType<typeof setInterval> | null = null
-
-async function loadAiRecords() {
-  const pid = store.currentProjectId
-  if (!pid) return
-  try {
-    aiRecords.value = await aiGenerationApi.list(pid)
-  } catch {
-    // 记录面板是辅助信息，加载失败不打断主列表
-  } finally {
-    if (aiPollTimer) { clearInterval(aiPollTimer); aiPollTimer = null }
-    if (aiRecords.value.some(r => r.status === 'running')) {
-      aiPollTimer = setInterval(loadAiRecords, 5000)  // 有探索进行中时 5s 轮询
-    }
-  }
-}
-
-function aiStatusText(r: AiGeneration) {
-  if (r.status === 'running') return `AI 探索中…${r.duration_s != null ? ` ${r.duration_s}s` : ''}`
-  if (r.status === 'cancelled') return '已取消'
-  return r.status === 'success' ? '生成成功' : '生成失败'
-}
-function aiStatusType(s: string) {
-  if (s === 'success') return 'success'
-  if (s === 'failed') return 'danger'
-  if (s === 'cancelled') return 'info'
-  return 'warning'
-}
-
-async function onCancelAi(row: AiGeneration) {
-  try {
-    await ElMessageBox.confirm(
-      `确定终止「${row.case_name || '该任务'}」的浏览器探索吗？正在消耗的 token 会立即停止，草稿不会生成。`,
-      '终止 AI 探索',
-      { confirmButtonText: '终止', cancelButtonText: '继续探索', type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  try {
-    const res = await aiGenerationApi.cancel(row.id)
-    ElMessage.success(res.message)
-    loadAiRecords()
-  } catch (e: any) {
-    ElMessage.warning(e.message || '取消失败')
-  }
-}
-
-async function onConfirmAi(row: AiGeneration) {
-  try {
-    const res = await aiGenerationApi.confirm(row.id)
-    ElMessage.success(res.message)
-    loadAiRecords()
-  } catch (e: any) {
-    ElMessage.warning(e.message || '转正失败')
-  }
-}
 
 // Ctrl+Enter：执行当前选中的用例（取第一个），无选中则提示
 function onGlobalKey(e: KeyboardEvent) {
@@ -1281,30 +1167,6 @@ function onGlobalKey(e: KeyboardEvent) {
   }
 }
 </script>
-
-<style scoped>
-/* AI 生成记录面板：折叠头 + 记录表 */
-.ai-records-panel { margin-bottom: var(--sp-3); }
-.ai-records-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  user-select: none;
-}
-.ai-records-arrow { transition: transform 0.2s var(--app-ease, ease); font-size: 12px; color: var(--app-text-secondary, #909399); }
-.ai-records-arrow.open { transform: rotate(180deg); }
-.ai-records-title { font-size: var(--fs-sm); font-weight: 600; color: var(--app-text); }
-.ai-records-running {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--fs-xs, 12px);
-  color: var(--app-warning, #e6a23c);
-}
-.ai-records-refresh { margin-left: auto; }
-.ai-records-hint { font-size: var(--fs-xs, 12px); color: var(--app-text-secondary, #909399); }
-</style>
 
 <style scoped>
 /* 页面容器走全局 .page（实底面板 + 纵向 flex 满高），此处不再覆盖背景 */
