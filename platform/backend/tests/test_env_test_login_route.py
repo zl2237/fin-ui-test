@@ -90,13 +90,16 @@ class TestTestLogin:
         assert "未从登录响应提取到 token" in r["message"]
         assert "$.data.token" in r["message"]
         assert "登录成功" not in r["message"]
-        assert "auth_header_preview" not in r  # 没有真 token 就没有可回显的鉴权头
 
-    def test_token_extracted_reports_success_with_masked_preview(self, monkeypatch, db):
+    def test_token_extracted_reports_conclusion_only(self, monkeypatch, db):
+        """SEC-13：测试登录只回结论，不回显被测系统的 token（此前带鉴权头前 20 字符，
+        短 token 整个回显，任何登录用户都能拿到）"""
         env = _env(db, {**LOGIN_CFG, "token_jsonpath": "$.token"})
         r = _test_login(monkeypatch, db, env, {"token": "T" * 40, "user": {"id": 1}})
         assert r["ok"] is True
-        assert r["auth_header_name"] == "Authorization"
-        # 脱敏回显：只给前 20 字符，足以看出模板与 Bearer 前缀生效
-        full = "Bearer " + "T" * 40
-        assert r["auth_header_preview"] == full[:20] + "..."
+        assert "token 已注入到 Authorization 头" in r["message"]
+        # 响应里不允许出现任何鉴权头/凭证字段——token 值一个字符都不能带出去
+        assert "auth_header_name" not in r
+        assert "auth_header_preview" not in r
+        for v in r.values():
+            assert "T" * 40 not in str(v)

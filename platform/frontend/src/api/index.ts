@@ -457,7 +457,7 @@ export const envApi = {
   remove: (id: number) => http.delete(`/environments/${id}`),
   copy: (id: number) => http.post<Environment>(`/environments/${id}/copy`).then((r) => r.data),
   testDb: (id: number) => http.post<{ ok: boolean; message: string; test_result?: any }>(`/environments/${id}/test-db`).then((r) => r.data),
-  testLogin: (id: number) => http.post<{ ok: boolean; message: string; auth_header_name?: string; auth_header_preview?: string; base_url?: string }>(`/environments/${id}/test-login`).then((r) => r.data),
+  testLogin: (id: number) => http.post<{ ok: boolean; message: string; base_url?: string }>(`/environments/${id}/test-login`).then((r) => r.data),
   reorder: (items: { id: number; sort_order: number }[]) =>
     http.post<{ message: string; updated: number }>('/environments/reorder', { items }).then((r) => r.data),
   browserCapabilities: () =>
