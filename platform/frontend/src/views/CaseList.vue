@@ -94,9 +94,7 @@
             ><CaretRight /></el-icon>
           </el-tooltip>
           <span v-else class="expand-spacer" />
-          <el-tooltip :content="row.name" placement="top" popper-class="app-tip" :disabled="row.name.length <= 12">
-            <span class="side-name">{{ row.name }}</span>
-          </el-tooltip>
+          <EllipsisTip class="side-name" :text="row.name" />
           <span class="side-cnt">{{ row.isUngrouped ? casesOf(null).length : countCasesWithDescendants(row.groupId!) }}</span>
         </div>
         <div class="side-foot">
@@ -541,6 +539,7 @@ import { useFaviconStatus } from '@/composables/useFaviconStatus'
 import { useExecutionRunner } from '@/composables/useExecutionRunner'
 import { debounce } from '@/utils/ui'
 import { useClientSort } from '@/composables/useClientSort'
+import EllipsisTip from '@/components/EllipsisTip.vue'
 import EmptyState from '@/components/EmptyState.vue'
 
 const favicon = useFaviconStatus()
