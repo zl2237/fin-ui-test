@@ -142,6 +142,15 @@ class TestListExecutionsParams:
         last = [str(a) for a in db_yes.calls["filters"][-1]]
         assert any("status" in s for s in last), last
 
+    def test_env_filter_appends_snapshot_clause(self):
+        db_no = ListDb()
+        list_executions(db_no, case_id=5)
+        db_yes = ListDb()
+        list_executions(db_yes, case_id=5, env_id=3)
+        assert len(db_yes.calls["filters"]) == len(db_no.calls["filters"]) + 1
+        last = [str(a) for a in db_yes.calls["filters"][-1]]
+        assert any("env_id" in s for s in last), last
+
     def test_time_range_appends_started_at_clauses(self):
         from datetime import datetime
 

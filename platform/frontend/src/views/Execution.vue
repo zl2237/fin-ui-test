@@ -42,6 +42,16 @@
         >
           <el-option v-for="pl in plans" :key="pl.id" :label="pl.name" :value="pl.id" />
         </el-select>
+        <el-select
+          v-model="filterEnvId"
+          style="width: 140px"
+          placeholder="环境"
+          clearable
+          filterable
+          @change="onQuery"
+        >
+          <el-option v-for="e in envOptions" :key="e.id" :label="e.name" :value="e.id" />
+        </el-select>
         <el-select v-model="filterStatus" style="width: 140px" placeholder="状态" clearable>
           <el-option label="通过" value="success" />
           <el-option label="失败" value="failed" />
@@ -225,7 +235,7 @@ import { ref, reactive, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading, WarningFilled, Timer, DataAnalysis, Operation } from '@element-plus/icons-vue'
-import { execApi, planApi, userApi, type ExecutionPlan, type ExecutionRecord, type SimpleUser } from '@/api'
+import { execApi, envApi, planApi, userApi, type Environment, type ExecutionPlan, type ExecutionRecord, type SimpleUser } from '@/api'
 import { useAppStore } from '@/stores'
 import { storeToRefs } from 'pinia'
 import { formatTime, formatRelativeTime, execStatusType as statusType, execStatusText as statusText } from '@/utils/format'
@@ -253,6 +263,24 @@ async function loadPlans() {
   }
 }
 
+// 环境下拉选项：跟随草稿项目（未选则当前项目）加载，切换项目时重载并清掉不属于新项目的已选环境
+const envOptions = ref<Environment[]>([])
+async function loadEnvOptions() {
+  const projectId = filterProjectId.value ?? currentProjectId.value
+  if (!projectId) {
+    envOptions.value = []
+    return
+  }
+  try {
+    envOptions.value = await envApi.list(projectId)
+  } catch {
+    envOptions.value = []
+  }
+  if (filterEnvId.value && !envOptions.value.some((e) => e.id === filterEnvId.value)) {
+    filterEnvId.value = null
+  }
+}
+
 // 清理旧记录
 const cleanupVisible = ref(false)
 const cleanupDays = ref(30)
@@ -273,6 +301,7 @@ const filterProjectId = ref<number | null>(currentProjectId.value)
 const filterExecutor = ref<number | null>(null)
 const filterCase = ref('')
 const filterPlanId = ref<number | null>(null)
+const filterEnvId = ref<number | null>(null)
 const filterStatus = ref('')
 const filterRange = ref<[string, string] | null>(null)
 
@@ -283,6 +312,7 @@ const applied = reactive({
   executor: null as number | null,
   case: '',
   plan: null as number | null,
+  env: null as number | null,
   status: '',
   range: null as [string, string] | null,
 })
@@ -294,6 +324,7 @@ function onQuery() {
   applied.executor = filterExecutor.value
   applied.case = filterCase.value.trim()
   applied.plan = filterPlanId.value
+  applied.env = filterEnvId.value
   applied.status = filterStatus.value
   applied.range = filterRange.value
   syncQueryToUrl()
@@ -311,6 +342,7 @@ function syncQueryToUrl() {
     else q.case_name = applied.case
   }
   if (applied.plan) q.plan_id = String(applied.plan)
+  if (applied.env) q.env_id = String(applied.env)
   if (applied.status) q.status = applied.status
   if (applied.range && applied.range.length === 2) {
     q.start = applied.range[0]
@@ -336,6 +368,10 @@ function restoreFromQuery() {
     const n = Number(q.plan_id)
     if (!Number.isNaN(n)) filterPlanId.value = n
   }
+  if (q.env_id) {
+    const n = Number(q.env_id)
+    if (!Number.isNaN(n)) filterEnvId.value = n
+  }
   if (q.status) filterStatus.value = String(q.status)
   if (q.start && q.end) filterRange.value = [String(q.start), String(q.end)]
 }
@@ -345,6 +381,7 @@ function resetFilter() {
   filterExecutor.value = null
   filterCase.value = ''
   filterPlanId.value = null
+  filterEnvId.value = null
   filterStatus.value = ''
   filterRange.value = null
   onQuery()
@@ -391,6 +428,7 @@ function execListParams(): ExecListParams | null {
   else if (c) params.case_name = c
   if (applied.executor) params.created_by = applied.executor
   if (applied.plan) params.plan_id = applied.plan
+  if (applied.env) params.env_id = applied.env
   if (applied.status) params.status = applied.status
   if (applied.range && applied.range.length === 2) {
     params.start_time = applied.range[0]
@@ -508,6 +546,7 @@ onMounted(() => {
   onQuery()
   loadUsers()
   loadPlans()
+  loadEnvOptions()
 })
 
 // 切换项目（顶栏全局上下文）时：同步草稿与生效条件、回到第一页并重新加载，实现项目级数据隔离
@@ -519,6 +558,11 @@ watch(currentProjectId, (newId) => {
     syncQueryToUrl()
     load()
   }
+})
+
+// 草稿项目变化：环境下拉跟着该项目重载（环境挂在项目下），已选环境不属于新项目时自动清空
+watch(filterProjectId, () => {
+  loadEnvOptions()
 })
 
 onUnmounted(() => {

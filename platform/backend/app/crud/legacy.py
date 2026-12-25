@@ -721,7 +721,8 @@ def get_execution(db: Session, exec_id: int) -> models.ExecutionRecord | None:
 def _execution_filter_query(db: Session, case_id: int | None = None, project_id: int | None = None,
                             created_by: int | None = None, case_name: str | None = None,
                             status: str | None = None, start_time: datetime | None = None,
-                            end_time: datetime | None = None, plan_id: int | None = None):
+                            end_time: datetime | None = None, plan_id: int | None = None,
+                            env_id: int | None = None):
     """执行记录过滤查询管道：list / count 共用，保证总数与列表口径一致"""
     q = db.query(models.ExecutionRecord)
     if case_id is not None:
@@ -743,6 +744,9 @@ def _execution_filter_query(db: Session, case_id: int | None = None, project_id:
         q = q.filter(models.ExecutionRecord.started_at >= start_time)
     if end_time is not None:
         q = q.filter(models.ExecutionRecord.started_at <= end_time)
+    # 执行时快照的环境（记录自带 env_id 列，无需联表）：测试/正式环境记录按此区分
+    if env_id is not None:
+        q = q.filter(models.ExecutionRecord.env_id == env_id)
     return q
 
 
@@ -755,12 +759,13 @@ def list_executions(db: Session, case_id: int | None = None, project_id: int | N
                     case_name: str | None = None, status: str | None = None,
                     start_time: datetime | None = None, end_time: datetime | None = None,
                     sort_by: str = "id", order: str = "desc",
-                    plan_id: int | None = None) -> list[models.ExecutionRecord]:
+                    plan_id: int | None = None, env_id: int | None = None) -> list[models.ExecutionRecord]:
     """执行记录列表：支持按用例、项目（联表 case.project_id）、执行人、用例名（模糊）、状态、
     开始时间范围过滤（ExecutionRecord 无 created_at，时间口径用 started_at）；
     plan_id 过滤执行方案来源（一键/定时触发）；
+    env_id 过滤执行时快照的环境（记录自带 env_id 列，无需联表）；
     offset/limit 服务端翻页 + sort_by/order 服务端排序（分页组件的整页排序口径）"""
-    q = _execution_filter_query(db, case_id, project_id, created_by, case_name, status, start_time, end_time, plan_id)
+    q = _execution_filter_query(db, case_id, project_id, created_by, case_name, status, start_time, end_time, plan_id, env_id)
     col = EXECUTION_SORT_FIELDS.get(sort_by, models.ExecutionRecord.id)
     q = q.order_by(col.asc() if order == "asc" else col.desc())
     return cast(list[models.ExecutionRecord], q.offset(offset).limit(limit).all())
@@ -769,10 +774,11 @@ def list_executions(db: Session, case_id: int | None = None, project_id: int | N
 def count_executions(db: Session, case_id: int | None = None, project_id: int | None = None,
                      created_by: int | None = None, case_name: str | None = None,
                      status: str | None = None, start_time: datetime | None = None,
-                     end_time: datetime | None = None, plan_id: int | None = None) -> int:
+                     end_time: datetime | None = None, plan_id: int | None = None,
+                     env_id: int | None = None) -> int:
     """执行记录总数（与 list 同口径过滤）：分页组件 total 用"""
     return cast(int, _execution_filter_query(db, case_id, project_id, created_by, case_name, status,
-                                   start_time, end_time, plan_id).count())
+                                   start_time, end_time, plan_id, env_id).count())
 
 
 # ============ FieldDictionary 字段字典 ============

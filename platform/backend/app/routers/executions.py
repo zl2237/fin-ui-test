@@ -103,10 +103,12 @@ def list_executions(case_id: int | None = None, project_id: int | None = None, c
                     limit: int = 50, offset: int = 0, case_name: str | None = None, status: str | None = None,
                     start_time: datetime | None = None, end_time: datetime | None = None,
                     sort_by: str = "id", order: str = "desc", plan_id: int | None = None,
+                    env_id: int | None = None,
                     db: Session = Depends(get_db), user: models.User = Depends(get_current_user)):
-    """筛选（状态/时间范围）与排序全部服务端处理，返回 {items, total} 信封：
+    """筛选（状态/时间范围/执行方案/环境）与排序全部服务端处理，返回 {items, total} 信封：
     分页组件翻页/整页排序口径才正确；total 与列表同口径过滤。
-    plan_id：执行方案来源过滤（方案列表「查看执行」入口）"""
+    plan_id：执行方案来源过滤（方案列表「查看执行」入口）；
+    env_id：执行时快照的环境过滤（记录自带 env_id 列，无需联表）"""
     if sort_by not in crud.EXECUTION_SORT_FIELDS:
         raise HTTPException(400, f"不支持的排序字段: {sort_by}")
     if order not in ("asc", "desc"):
@@ -114,10 +116,10 @@ def list_executions(case_id: int | None = None, project_id: int | None = None, c
     objs = crud.list_executions(db, case_id=case_id, project_id=project_id, created_by=created_by,
                                 limit=limit, offset=offset, case_name=case_name, status=status,
                                 start_time=start_time, end_time=end_time, sort_by=sort_by, order=order,
-                                plan_id=plan_id)
+                                plan_id=plan_id, env_id=env_id)
     total = crud.count_executions(db, case_id=case_id, project_id=project_id, created_by=created_by,
                                   case_name=case_name, status=status, start_time=start_time, end_time=end_time,
-                                  plan_id=plan_id)
+                                  plan_id=plan_id, env_id=env_id)
     crud.fill_audit_names_batch(db, objs)
     crud.fill_exec_names(db, objs)
     return {"items": objs, "total": total}
