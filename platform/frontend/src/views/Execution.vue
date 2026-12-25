@@ -71,7 +71,7 @@
         <el-button type="primary" @click="onQuery">查询</el-button>
         <el-button @click="resetFilter">重置</el-button>
         <span class="filter-count">共 {{ total }} 条</span>
-        <el-button v-if="store.user?.role === 'admin'" type="warning" plain @click="openCleanup">清理旧记录</el-button>
+        <el-button v-if="store.user?.role === 'admin' || isProjectOwner" type="warning" plain @click="openCleanup">清理旧记录</el-button>
       </div>
     </div>
 
@@ -232,7 +232,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, onUnmounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading, WarningFilled, Timer, DataAnalysis, Operation } from '@element-plus/icons-vue'
@@ -241,6 +241,7 @@ import { useAppStore } from '@/stores'
 import { storeToRefs } from 'pinia'
 import { formatTime, formatRelativeTime, execStatusType as statusType, execStatusText as statusText } from '@/utils/format'
 import { useExecutionRunner } from '@/composables/useExecutionRunner'
+import { canManageProject } from '@/utils/permissions'
 import { useFieldDict } from '@/composables/useFieldDict'
 import EmptyState from '@/components/EmptyState.vue'
 import EnvBadge from '@/components/EnvBadge.vue'
@@ -518,10 +519,22 @@ function openCleanup() {
   cleanupVisible.value = true
 }
 
+// 管理员可清全库；普通成员里只有项目创建人能清自己项目（按钮同口径显隐，后端同样拦截）
+const isProjectOwner = computed(() => {
+  if (store.user?.role === 'admin') return false
+  const project = store.projects.find((p) => p.id === store.currentProjectId)
+  return canManageProject(project)
+})
+const cleanupScopeText = computed(() =>
+  isProjectOwner.value
+    ? `确认删除「${store.projects.find((p) => p.id === store.currentProjectId)?.name || '当前项目'}」${cleanupDays.value} 天前的执行记录？记录连同步骤、断言明细一起删除，此操作不可恢复`
+    : `确认删除 ${cleanupDays.value} 天前的所有执行记录？范围是全部项目，记录连同步骤、断言明细一起删除，此操作不可恢复`,
+)
+
 async function onCleanup() {
   try {
     await ElMessageBox.confirm(
-      `确认删除 ${cleanupDays.value} 天前的所有执行记录？范围是全部项目，记录连同步骤、断言明细一起删除，此操作不可恢复`,
+      cleanupScopeText.value,
       '清理旧执行记录',
       { type: 'warning', confirmButtonText: '确认清理' },
     )
@@ -530,7 +543,7 @@ async function onCleanup() {
   }
   cleanupLoading.value = true
   try {
-    const res = await execApi.cleanup(cleanupDays.value)
+    const res = await execApi.cleanup(cleanupDays.value, isProjectOwner.value ? (store.currentProjectId ?? undefined) : undefined)
     ElMessage.success(res.message || `已清理 ${res.deleted} 条记录`)
     cleanupVisible.value = false
     await load()

@@ -107,7 +107,7 @@
               <el-tooltip content="复制" placement="top">
                 <el-button link type="primary" size="small" :icon="CopyDocument" @click="onCopy(row)" />
               </el-tooltip>
-              <el-tooltip content="删除" placement="top">
+              <el-tooltip v-if="canManage(row)" content="删除" placement="top">
                 <el-button link type="danger" size="small" :icon="Delete" @click="onRemove(row)" />
               </el-tooltip>
             </template>
@@ -136,6 +136,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import Sortable from 'sortablejs'
 import { Rank, WarningFilled, EditPen, CopyDocument, Delete } from '@element-plus/icons-vue'
 import { envApi, userApi, type Environment, type SimpleUser } from '@/api'
+import { canManageProject } from '@/utils/permissions'
 import { useAppStore } from '@/stores'
 import { useClientSort } from '@/composables/useClientSort'
 import EmptyState from '@/components/EmptyState.vue'
@@ -165,6 +166,12 @@ const pagedList = computed(() => {
 /** 生产环境行警示：淡红底 + 行首警示条——在本页直接对生产环境做增删改是高风险操作 */
 function envRowClass({ row }: { row: Environment }): string {
   return envTone(row.name) === 'prod' ? 'env-prod-row' : ''
+}
+
+// 删除入口按「管理员或项目创建人」显隐（后端同样拦截）：环境挂在当前项目下，按 store 里的项目找归属
+function canManage(_row: Environment) {
+  const project = store.projects.find((p) => p.id === store.currentProjectId)
+  return canManageProject(project)
 }
 
 // ===== 拖拽排序（SortableJS 绑定 el-table tbody）=====

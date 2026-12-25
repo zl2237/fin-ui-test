@@ -58,15 +58,27 @@ def ensure_case_not_running(db: Session, case_id: int, what: str = "保存") -> 
             f"请等执行结束，或到执行记录中手动终止后再保存")
 
 
-def cleanup_old_records(db: Session, cutoff: datetime) -> int:
-    """删除 started_at 早于 cutoff 的执行记录（Step/Assertion 级联），返回删除数"""
-    old_execs = db.query(models.ExecutionRecord).filter(
-        models.ExecutionRecord.started_at < cutoff
-    ).all()
-    for exec_obj in old_execs:
-        db.delete(exec_obj)
+def cleanup_old_records(db: Session, cutoff: datetime, project_id: int | None = None) -> int:
+    """删除 started_at 早于 cutoff 的执行记录（Step/Assertion 级联），返回删除数。
+
+    project_id 有值时只清这个项目的（按执行记录所属的用例归到项目上）：
+    项目归属人只能清自己项目的记录，全库清理仍是管理员的事。
+    按主键整批删除：并发清理时后到的一方不再因为「要删的行已经被删掉」出错
+    （MySQL 上逐个 ORM 删除会这样）。
+    """
+    q = db.query(models.ExecutionRecord.id).filter(models.ExecutionRecord.started_at < cutoff)
+    if project_id is not None:
+        q = q.join(models.TestCase, models.ExecutionRecord.case_id == models.TestCase.id).filter(
+            models.TestCase.project_id == project_id
+        )
+    ids = [row[0] for row in q.all()]
+    if not ids:
+        return 0
+    # 步骤明细（断言结果内嵌在步骤行里）先按 execution_id 整批删，再删记录本身
+    db.query(models.StepRecord).filter(models.StepRecord.execution_id.in_(ids)).delete(synchronize_session=False)
+    deleted = db.query(models.ExecutionRecord).filter(models.ExecutionRecord.id.in_(ids)).delete(synchronize_session=False)
     db.commit()
-    return len(old_execs)
+    return deleted
 
 
 def touch_case_last_exec(db: Session, record: models.ExecutionRecord) -> None:

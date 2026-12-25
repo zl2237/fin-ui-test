@@ -90,7 +90,7 @@
               <el-tooltip content="编辑" placement="top">
                 <el-button link type="primary" size="small" :icon="EditPen" @click="onEdit(row)" />
               </el-tooltip>
-              <el-tooltip content="删除" placement="top">
+              <el-tooltip v-if="canManage(row)" content="删除" placement="top">
                 <el-button link type="danger" size="small" :icon="Delete" @click="onRemove(row)" />
               </el-tooltip>
             </template>
@@ -134,6 +134,7 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'elem
 import Sortable from 'sortablejs'
 import { Rank, WarningFilled, SwitchButton, EditPen, Delete } from '@element-plus/icons-vue'
 import { projectApi, userApi, type Project, type SimpleUser } from '@/api'
+import { canManageProject } from '@/utils/permissions'
 import { useAppStore } from '@/stores'
 import { formatTime, formatRelativeTime } from '@/utils/format'
 
@@ -173,6 +174,11 @@ const pagedList = computed(() => {
   const start = (page.value - 1) * pageSize.value
   return sortedList.value.slice(start, start + pageSize.value)
 })
+
+// 删除入口按「管理员或项目创建人」显隐（后端同样拦截）
+function canManage(row: Project) {
+  return canManageProject(row)
+}
 
 // ===== 拖拽排序（SortableJS 绑定 el-table tbody）=====
 const tableRef = ref<any>(null)

@@ -15,10 +15,18 @@ from app.routers.executions import execution_stats
 
 
 class FakeDb:
-    def __init__(self, old_execs=()):
+    """cleanup/create 域函数的查询桩。
+
+    bulk_delete 次数由 _bulk_deleted 控制（query(...).delete() 的返回值）；
+    id 行由 _old 提供（q.all() 的行要能 row[0] 取到主键）。
+    """
+
+    def __init__(self, old_execs=(), bulk_deleted=0):
         self._old = list(old_execs)
+        self._bulk = bulk_deleted
         self.added = []
         self.deleted = []
+        self.bulk_filters = []
         self.committed = 0
 
     def query(self, *_a, **_kw):
@@ -26,10 +34,17 @@ class FakeDb:
 
         class _Q:
             def filter(self, *a, **kw):
+                db.bulk_filters.append(a)
+                return self
+
+            def join(self, *_a, **_kw):
                 return self
 
             def all(self):
                 return db._old
+
+            def delete(self, *_a, **_kw):
+                return db._bulk
 
         return _Q()
 
@@ -60,13 +75,29 @@ class TestCreateExecution:
 
 class TestCleanupOldRecords:
     def test_deletes_only_old_records(self):
-        old1 = SimpleNamespace(id=1)
-        old2 = SimpleNamespace(id=2)
-        db = FakeDb(old_execs=[old1, old2])
+        """按主键整批删：先查主键，Step 明细与记录本体各一次 bulk delete"""
+        db = FakeDb(old_execs=[(1,), (2,)], bulk_deleted=2)
         count = exec_domain.cleanup_old_records(db, cutoff="2020-01-01")
         assert count == 2
-        assert db.deleted == [old1, old2]
         assert db.committed == 1
+        # 三次查询：查主键、删 Step 明细、删记录本体
+        assert len(db.bulk_filters) == 3
+
+    def test_no_old_records_no_delete(self):
+        db = FakeDb(old_execs=[])
+        count = exec_domain.cleanup_old_records(db, cutoff="2020-01-01")
+        assert count == 0
+        assert db.committed == 0
+        # 只发了一次查主键的 filter，没有可删的就不发删除语句
+        assert len(db.bulk_filters) == 1
+
+    def test_project_scope_filters_by_project(self):
+        """project_id 有值时联 TestCase 按项目过滤（项目归属人只清自己项目）"""
+        db = FakeDb(old_execs=[(5,)], bulk_deleted=1)
+        count = exec_domain.cleanup_old_records(db, cutoff="2020-01-01", project_id=28)
+        assert count == 1
+        # 主键查询（filter + 项目过滤）+ 删 Step 明细 + 删记录本体，共 4 次 filter
+        assert len(db.bulk_filters) == 4
 
 
 class _ListQ:

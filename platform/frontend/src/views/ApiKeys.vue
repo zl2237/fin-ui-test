@@ -118,6 +118,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { WarningFilled } from '@element-plus/icons-vue'
 import { apiKeyApi, type ApiKeyCreated, type ApiKeyItem } from '@/api'
+import { canManageProject } from '@/utils/permissions'
 import { useAppStore } from '@/stores'
 import { formatTime } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
@@ -142,9 +143,11 @@ function projectName(projectId: number): string {
   return store.projects.find((p) => p.id === projectId)?.name || `#${projectId}`
 }
 
-/** member 只能吊销自己的密钥；admin 可吊销任意（后端同口径，前端仅禁用按钮） */
+/** member 只能吊销自己的密钥；admin 可吊销任意；项目的创建人还能吊销本项目的密钥（后端同口径，前端仅禁用按钮） */
 function canRevoke(row: ApiKeyItem): boolean {
-  return store.user?.role === 'admin' || row.created_by === store.user?.id
+  if (store.user?.role === 'admin' || row.created_by === store.user?.id) return true
+  const project = store.projects.find((p) => p.id === row.project_id)
+  return canManageProject(project)
 }
 
 async function load() {

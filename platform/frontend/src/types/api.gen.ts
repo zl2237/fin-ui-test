@@ -3191,6 +3191,8 @@ export interface components {
             created_by?: number | null;
             /** Created By Name */
             created_by_name?: string | null;
+            /** 项目归属人 user_id（迁移回填自创建人） */
+            owner_id?: number | null;
             /** Id */
             id: number;
             /** Name */

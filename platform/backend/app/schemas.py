@@ -157,6 +157,7 @@ class ProjectOut(ORMBase, AuditMixin):
     name: str
     description: str | None = None
     sort_order: int = 0
+    owner_id: int | None = None  # 项目归属（与 can_manage_project 同口径——编辑里移交归属后列表立刻能对上）
     updated_by: int | None = None
     updated_by_name: str | None = None
 

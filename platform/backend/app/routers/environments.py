@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from .. import crud, models, path_setup, schemas  # noqa: F401
-from ..auth import get_current_user
+from ..auth import can_manage_project, get_current_user, require_project_manager
 from ..database import get_db
 
 router = APIRouter(prefix="/api/environments", tags=["环境"])
@@ -71,9 +71,12 @@ def update(env_id: int, data: schemas.EnvironmentUpdate, db: Session = Depends(g
 
 @router.delete("/{env_id}", response_model=schemas.MessageOut)
 def delete(env_id: int, db: Session = Depends(get_db), user: models.User = Depends(get_current_user)):
+    """删除环境：只有管理员或它所属项目的创建人能做（此前任何一个成员都能删任何环境）"""
     obj = crud.get_environment(db, env_id)
     if not obj:
         raise HTTPException(404, "环境不存在")
+    project = crud.get_project(db, obj.project_id) if obj.project_id else None
+    require_project_manager(user, project, "删除环境")
     # 清理共享 token 缓存与该环境的定时任务（先移 job——remove_by_env 需查业务行取 id，再删业务行）
     from ..services.scheduler import scheduler_service
     from ..services.token_cache import EnvTokenCache
