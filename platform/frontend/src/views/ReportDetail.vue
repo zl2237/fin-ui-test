@@ -536,6 +536,7 @@ import VueJsonPretty from 'vue-json-pretty'
 import 'vue-json-pretty/lib/styles.css'
 import EmptyState from '@/components/EmptyState.vue'
 import CopyBtn from '@/components/CopyBtn.vue'
+import { copyText } from '@/utils/clipboard'
 import ReplayDialog from '@/components/ReplayDialog.vue'
 import DiffValue from '@/components/DiffValue.vue'
 import EnvBadge from '@/components/EnvBadge.vue'
@@ -757,12 +758,8 @@ const traceHelpVisible = ref(false)
 const traceCmd = computed(() => `playwright show-trace ${traceFileName.value}`)
 const traceCmdNpx = computed(() => `npx playwright show-trace ${traceFileName.value}`)
 async function copyTraceCmd(cmd: string) {
-  try {
-    await navigator.clipboard.writeText(cmd)
-    ElMessage.success('命令已复制，到 zip 所在目录执行')
-  } catch {
-    ElMessage.warning('复制失败，请手动选择命令文本复制')
-  }
+  // 线上以 http://IP 访问时 navigator.clipboard 不存在：走带降级的统一复制入口
+  await copyText(cmd, '命令已复制，到 zip 所在目录执行')
 }
 
 // UI/API 步骤切换时详情 tab 联动：页面详情 ↔ 请求，避免停留在已隐藏的 tab 上
