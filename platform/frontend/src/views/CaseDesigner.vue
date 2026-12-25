@@ -775,7 +775,7 @@ function onKeydown(e: KeyboardEvent) {
 <style scoped>
 .designer {
   display: flex;
-  gap: 12px;
+  gap: var(--sp-3);
   height: calc(100vh - 100px);
 }
 /* 加载失败块：根容器是横向 flex，独占一行撑满宽（否则被压成窄条） */
@@ -793,13 +793,14 @@ function onKeydown(e: KeyboardEvent) {
   flex-direction: column;
   overflow: hidden;
 }
+/* 面板头：--fs-sm/600 条，底部发丝线 */
 .panel-title {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
+  gap: var(--sp-2);
+  padding: 10px 14px;
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   border-bottom: 1px solid var(--app-border);
 }
 .title-text {
@@ -847,7 +848,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 .api-panel :deep(.el-tree-node__content) {
   border-radius: 6px;
-  transition: background 0.15s;
+  transition: background 0.15s var(--app-ease);
 }
 .api-panel :deep(.el-tree-node__content:hover) {
   background: var(--app-hover);
@@ -859,7 +860,7 @@ function onKeydown(e: KeyboardEvent) {
   gap: 6px;
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .scope-name {
   flex: 1;
@@ -869,7 +870,7 @@ function onKeydown(e: KeyboardEvent) {
   white-space: nowrap;
 }
 .scope-count {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--app-text-faint);
   flex-shrink: 0;
@@ -924,7 +925,7 @@ function onKeydown(e: KeyboardEvent) {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   min-width: 0;
 }
 /* 画布本体层：顶栏之外的部分（画布 + 浮动工具条 + 快捷键提示）。
@@ -935,19 +936,20 @@ function onKeydown(e: KeyboardEvent) {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   position: relative; /* 浮动工具条定位基准 */
 }
-/* 画布浮动工具条：贴画布右上角（自动布局/连线/拆分），顶栏因此只留主流程四件 */
+/* 画布浮动工具条：贴画布右上角（自动布局/连线/拆分），顶栏因此只留主流程四件。
+   浮在画布之上，是唯一保留轻投影的面板 */
 .canvas-float-bar {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: var(--sp-3);
+  right: var(--sp-3);
   z-index: 6; /* 画布内容之上；低于节点配置抽屉/弹窗 */
   display: flex;
   gap: 2px;
   padding: 3px;
-  background: var(--app-card-solid);
+  background: var(--app-card);
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius-md);
   box-shadow: var(--app-shadow-sm);
@@ -963,7 +965,7 @@ function onKeydown(e: KeyboardEvent) {
   color: var(--app-text-muted);
   border-radius: var(--app-radius-sm);
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--fs-md);
 }
 .float-btn:hover {
   background: color-mix(in srgb, var(--app-primary) 12%, transparent);
@@ -991,22 +993,26 @@ function onKeydown(e: KeyboardEvent) {
 @media (prefers-reduced-motion: reduce) {
   .float-btn .spin { animation: none; }
 }
+/* 画布工具栏：40px 条带，实底 + 底部发丝线，标签 --fs-sm */
 .canvas-toolbar {
   display: flex;
   flex-wrap: wrap; /* 平板窄视口：左右两组换行而非溢出裁剪 */
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
+  min-height: 40px;
   background: var(--app-card);
   border: 1px solid var(--app-border);
+  border-bottom-color: var(--app-border);
   border-radius: var(--app-radius);
-  padding: 10px 14px;
+  padding: 6px 14px;
+  font-size: var(--fs-sm);
 }
 .toolbar-left {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 /* 允许收缩（覆盖模板内联 260px 的刚性），窄屏降至 min-width */
 .toolbar-left :deep(.el-input) {
@@ -1033,7 +1039,7 @@ function onKeydown(e: KeyboardEvent) {
   color: inherit;
 }
 .dirty-tip {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
 }
 .canvas-hint {
@@ -1053,7 +1059,7 @@ function onKeydown(e: KeyboardEvent) {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--app-card);
   margin-left: 6px;
   animation: dirty-pulse 1.2s ease-in-out infinite;
 }
@@ -1066,6 +1072,11 @@ function onKeydown(e: KeyboardEvent) {
 }
 @media (prefers-reduced-motion: reduce) {
   .dirty-dot { animation: none; opacity: 1; }
+  .group-header,
+  .api-item,
+  .expand-icon {
+    transition: none;
+  }
 }
 :deep(.canvas-wrap .dag-canvas) {
   flex: 1;
@@ -1073,31 +1084,31 @@ function onKeydown(e: KeyboardEvent) {
 }
 /* ===== 拆分确认弹窗 ===== */
 .split-tip {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
-  line-height: 1.6;
+  line-height: var(--lh-sm);
   margin-bottom: 10px;
 }
 .split-nodes {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 12px;
+  margin-bottom: var(--sp-3);
 }
 .split-vars {
   margin-top: 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--sp-2);
   max-height: 200px;
   overflow-y: auto;
 }
 .split-var-row {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.5;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 .split-var-row .el-tag {
   flex-shrink: 0;

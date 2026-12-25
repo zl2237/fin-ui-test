@@ -480,11 +480,11 @@ watch(() => store.currentProjectId, () => {
 
 <style scoped>
 .head-tip {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
 }
 .case-icon {
-  font-size: 14px;
+  font-size: var(--fs-md);
   color: var(--app-text-faint);
 }
 .side-node.on .case-icon {
@@ -509,15 +509,16 @@ watch(() => store.currentProjectId, () => {
   gap: 6px;
   padding: 5px 12px;
   border: 1px solid var(--app-border);
-  border-radius: 14px;
+  border-radius: var(--app-radius);
   background: var(--app-card);
   cursor: pointer;
   max-width: 280px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--app-text-muted);
 }
 .ds-chip:hover {
   border-color: var(--app-primary);
+  background: var(--app-hover);
 }
 /* 拖拽排序反馈：被拖项半透明，插入位置以 2px 竖线指示 */
 .ds-chip.dragging {
@@ -541,18 +542,20 @@ watch(() => store.currentProjectId, () => {
   white-space: nowrap;
 }
 .ds-bound {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   padding: 0 6px;
-  border-radius: 8px;
+  border-radius: var(--app-radius-sm);
   background: var(--app-active);
   color: var(--app-primary);
 }
 .ds-chip.on .ds-bound {
   background: var(--app-primary);
-  color: #fff;
+  color: var(--app-text-inverse);
 }
 .ds-cnt {
-  font-size: 11px;
+  font-size: var(--fs-xs);
+  font-family: var(--app-font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--app-text-faint);
 }
 .ds-chip.on .ds-cnt {
@@ -561,6 +564,10 @@ watch(() => store.currentProjectId, () => {
 .ds-add {
   border-style: dashed;
 }
+/* 隐藏的原生文件选择（点「导入 Excel」触发） */
+.excel-input {
+  display: none;
+}
 .main-head {
   display: flex;
   align-items: center;
@@ -568,11 +575,13 @@ watch(() => store.currentProjectId, () => {
   margin-bottom: 10px;
 }
 .main-title {
-  font-size: 15px;
+  font-size: var(--fs-md);
   font-weight: 600;
 }
 .row-count {
-  font-size: 12px;
+  font-size: var(--fs-sm);
+  font-family: var(--app-font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--app-text-faint);
 }
 .main-actions {
@@ -583,10 +592,4 @@ watch(() => store.currentProjectId, () => {
 /* 高度链闭环：.page 定高（全站列表页同款）→ group-layout/group-main 限高，
    行编辑区在自身内部滚动（DatasetSheetsEditor 自带 flex:1 + overflow），
    顶部数据集切换条与 main-head 常驻不随行滚动滚走 */
-.page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--app-bg);
-}
 </style>
