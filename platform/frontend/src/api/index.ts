@@ -253,6 +253,32 @@ export interface TestCase {
   bound_dataset_ids?: number[]  // 绑定的数据集（多选；执行 = 每个 bound 数据集全部 sheet 各展开一条）
   last_exec_at?: string | null      // 最近一次执行开始时间（终结回写；NULL=从未执行）
   last_exec_status?: string | null  // 最近一次执行终态：success/failed/terminated
+  case_status?: 'confirmed' | 'draft'  // 用例状态：draft = AI 生成草稿（转正前不可执行）
+  source?: 'manual' | 'ai'          // 用例来源：ai = AI 生成（溯源）
+}
+
+// ============ AI 用例生成（browser-use） ============
+export interface LlmConfig {
+  id?: number; project_id: number
+  provider: string; model_name: string; base_url: string
+  api_key?: string           // 仅写入；GET 回显 api_key_masked
+  api_key_masked?: string
+  enabled: boolean
+  updated_at?: string | null
+}
+export interface AiGenerationStep {
+  description: string; action: string; page_scope: string
+  url?: string | null; element_key?: string | null; element_desc?: string | null
+  css?: string | null; xpath?: string | null; text?: string | null; placeholder?: string | null
+  value?: string | null; values?: string[] | null; data_field?: string | null
+}
+export interface AiGeneration {
+  id: number; project_id: number; env_id?: number | null
+  status: 'running' | 'success' | 'failed'
+  task: string; case_name?: string | null
+  result?: { case_name: string; description: string; scopes?: { scope: string; zh: string }[]; steps?: AiGenerationStep[]; dataset_fields?: Record<string, string> } | null
+  error?: string | null; steps_used?: number | null; duration_s?: number | null
+  case_id?: number | null; created_at?: string
 }
 
 export interface AssertionRecord {
@@ -433,6 +459,19 @@ export const envApi = {
     http.post<{ message: string; updated: number }>('/environments/reorder', { items }).then((r) => r.data),
   browserCapabilities: () =>
     http.get<{ headed_supported: boolean; reason: string; browser_slots: number }>('/environments/browser-capabilities').then((r) => r.data),
+}
+
+// ============ AI 用例生成 ============
+export const llmConfigApi = {
+  get: (projectId: number) => http.get<LlmConfig | null>(`/projects/${projectId}/llm-config`).then((r) => r.data),
+  save: (projectId: number, data: LlmConfig) => http.put<LlmConfig>(`/projects/${projectId}/llm-config`, data).then((r) => r.data),
+}
+export const aiGenerationApi = {
+  create: (projectId: number, data: { task: string; env_id: number; case_name?: string }) =>
+    http.post<AiGeneration>(`/projects/${projectId}/ai-generations`, data).then((r) => r.data),
+  list: (projectId: number) => http.get<AiGeneration[]>(`/projects/${projectId}/ai-generations`).then((r) => r.data),
+  get: (id: number) => http.get<AiGeneration>(`/ai-generations/${id}`).then((r) => r.data),
+  confirm: (id: number) => http.post<{ message: string; case_id: number }>(`/ai-generations/${id}/confirm`).then((r) => r.data),
 }
 
 // ============ CaseGroup ============

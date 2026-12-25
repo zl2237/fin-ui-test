@@ -117,6 +117,10 @@
             <el-icon><Key /></el-icon>
             <template #title><span>API 密钥</span></template>
           </el-menu-item>
+          <el-menu-item index="/llm-config">
+            <el-icon><Cpu /></el-icon>
+            <template #title><span>AI 生成配置</span></template>
+          </el-menu-item>
           <el-menu-item v-if="store.user?.role === 'admin'" index="/users">
             <el-icon><UserFilled /></el-icon>
             <template #title><span>用户管理</span></template>
@@ -601,7 +605,7 @@
 import { onMounted, onBeforeUnmount, ref, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox, ElMessage } from 'element-plus'
-import { Share, Setting, Histogram, UserFilled, SwitchButton, List, Folder, Files, Sunny, Moon, Monitor, Search, HomeFilled, ArrowRight, Lock, DataLine, Close, ArrowDown, Avatar, FullScreen, Check, Collection, Key, QuestionFilled, Aim, Grid, Lightning, Operation, Suitcase } from '@element-plus/icons-vue'
+import { Share, Setting, Histogram, UserFilled, SwitchButton, List, Folder, Files, Sunny, Moon, Monitor, Search, HomeFilled, ArrowRight, Lock, DataLine, Close, ArrowDown, Avatar, FullScreen, Check, Collection, Key, QuestionFilled, Aim, Grid, Lightning, Operation, Suitcase, Cpu } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores'
 import { useTabStore, type TabItem } from '@/stores/tabs'
 import { authApi, customActionApi, uiActionDocApi, type CustomAction, type UiActionDoc } from '@/api'

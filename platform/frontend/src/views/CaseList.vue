@@ -16,6 +16,7 @@
           </template>
         </el-dropdown>
         <el-button style="margin-left: 12px" @click="importVisible = true">导入</el-button>
+        <el-button style="margin-left: 12px" type="warning" plain @click="aiVisible = true">AI 生成</el-button>
       </div>
       <div class="head-right">
         <el-select
@@ -136,6 +137,7 @@
             <el-table-column prop="id" label="ID" width="70" sortable="custom" />
             <el-table-column prop="name" label="用例名称" min-width="180" show-overflow-tooltip sortable="custom">
               <template #default="{ row }">
+                <el-tag v-if="row.case_status === 'draft'" type="warning" size="small" effect="plain" style="margin-right: 4px">草稿</el-tag>
                 <el-tooltip v-if="hasEnabledSchedule(row.id)" content="已配置定时任务" placement="top">
                   <el-icon class="schedule-mark"><Timer /></el-icon>
                 </el-tooltip>{{ row.name }}
@@ -273,6 +275,7 @@
             <el-table-column prop="id" label="ID" width="70" sortable="custom" />
             <el-table-column prop="name" label="用例名称" min-width="180" show-overflow-tooltip sortable="custom">
               <template #default="{ row }">
+                <el-tag v-if="row.case_status === 'draft'" type="warning" size="small" effect="plain" style="margin-right: 4px">草稿</el-tag>
                 <el-tooltip v-if="hasEnabledSchedule(row.id)" content="已配置定时任务" placement="top">
                   <el-icon class="schedule-mark"><Timer /></el-icon>
                 </el-tooltip>{{ row.name }}
@@ -447,6 +450,9 @@
       @imported="onImported"
     />
 
+    <!-- AI 生成弹窗：自然语言任务 → browser-use 探索 → 草稿用例（转正前不可执行） -->
+    <AiGenerateDialog v-model="aiVisible" @generated="load" />
+
     <!-- 组合弹窗：拖拽调整拼接顺序，复制式生成新用例 -->
     <el-dialog v-model="combineVisible" title="组合用例" width="540px" align-center :close-on-click-modal="false">
       <div class="combine-tip">拖拽调整拼接顺序（自上而下执行）；组合复制生成新用例，前段提取的变量后段可直接引用。</div>
@@ -527,6 +533,7 @@ import { useGroupMasterDetail } from '@/composables/useGroupMasterDetail'
 import GroupManageDialog from '@/components/GroupManageDialog.vue'
 import BatchMoveDialog from '@/components/BatchMoveDialog.vue'
 import CaseImportDialog from '@/components/CaseImportDialog.vue'
+import AiGenerateDialog from '@/components/AiGenerateDialog.vue'
 import ScheduleDialog from '@/components/ScheduleDialog.vue'
 import BatchRunDialog from '@/components/BatchRunDialog.vue'
 import SheetRunDialog from '@/components/SheetRunDialog.vue'
@@ -642,6 +649,7 @@ const batchRunning = ref(false)
 const batchRunVisible = ref(false)
 // 用例导入弹窗开合态（预演/确认流程收敛在 CaseImportDialog 内）
 const importVisible = ref(false)
+const aiVisible = ref(false)
 // 弹窗内所选用例的展示行（打开时按勾选快照生成，避免执行中列表刷新干扰）
 const batchRunItems = ref<{ id: number; name: string }[]>([])
 const form = ref<{ name: string; group_id: number | null; description: string; env_id: number | null }>({ name: '', group_id: null, description: '', env_id: null })
