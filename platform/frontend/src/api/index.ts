@@ -274,7 +274,7 @@ export interface AiGenerationStep {
 }
 export interface AiGeneration {
   id: number; project_id: number; env_id?: number | null
-  status: 'running' | 'success' | 'failed'
+  status: 'running' | 'success' | 'failed' | 'cancelled'
   task: string; case_name?: string | null
   result?: { case_name: string; description: string; scopes?: { scope: string; zh: string }[]; steps?: AiGenerationStep[]; dataset_fields?: Record<string, string> } | null
   error?: string | null; steps_used?: number | null; duration_s?: number | null
@@ -474,6 +474,7 @@ export const aiGenerationApi = {
     http.post<AiGeneration>(`/projects/${projectId}/ai-generations`, data).then((r) => r.data),
   list: (projectId: number) => http.get<AiGeneration[]>(`/projects/${projectId}/ai-generations`).then((r) => r.data),
   get: (id: number) => http.get<AiGeneration>(`/ai-generations/${id}`).then((r) => r.data),
+  cancel: (id: number) => http.post<{ message: string }>(`/ai-generations/${id}/cancel`).then((r) => r.data),
   confirm: (id: number) => http.post<{ message: string; case_id: number }>(`/ai-generations/${id}/confirm`).then((r) => r.data),
 }
 

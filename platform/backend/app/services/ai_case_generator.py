@@ -51,6 +51,19 @@ def _locate_runner_script() -> Path:
 
 # 后台执行 ====================================================================
 
+# 进行中的探索子进程（record_id → Popen）：取消任务时据此杀进程，防烧 token
+_RUNNING_PROCS: dict[int, "subprocess.Popen[bytes]"] = {}
+
+
+def cancel_generation(record_id: int) -> bool:
+    """终止探索子进程。返回是否杀掉了活着的进程（记录不存在/已结束返回 False）"""
+    proc = _RUNNING_PROCS.get(record_id)
+    if proc is None or proc.poll() is not None:
+        return False
+    proc.kill()
+    return True
+
+
 def launch_generation(record_id: int) -> None:
     """发起后台生成（非阻塞）：线程内驱动子进程探索 + 平台侧落库"""
     threading.Thread(target=_run_generation, args=(record_id,), daemon=True,
@@ -88,17 +101,28 @@ def _run_generation(record_id: int) -> None:
                        "base_url": llm.base_url,
                        "headless": True}, f, ensure_ascii=False)
 
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [str(bu_python), str(_locate_runner_script()), payload_path],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=1800,  # 探索上限 30 分钟，防任务失控烧 token
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            encoding="utf-8", errors="replace",
             cwd=str(Path(bu_python).parent.parent),  # browser-use venv 根：其 .env（若有）生效
             env={**os.environ, "DEEPSEEK_API_KEY": llm.api_key})  # Key 走环境变量，不落盘
+        _RUNNING_PROCS[record_id] = proc
+        try:
+            # 探索上限 30 分钟，防任务失控烧 token；超时杀进程让 wait 返回非零路径
+            stdout, stderr = proc.communicate(timeout=1800)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise RuntimeError("探索超 30 分钟上限，已被平台强制终止（可优化提示词后重试）")
+        finally:
+            _RUNNING_PROCS.pop(record_id, None)
         if proc.returncode != 0:
-            raise RuntimeError(f"探索子进程异常退出（exit={proc.returncode}）：{proc.stderr[-800:]}")
+            # 取消（cancel 接口 kill）也会走到这里：状态已被接口改为 cancelled，except 分支会跳过
+            raise RuntimeError(f"探索子进程异常退出（exit={proc.returncode}）：{(stderr or '')[-800:]}")
 
         result_line = None
-        for line in reversed((proc.stdout or "").splitlines()):
+        for line in reversed((stdout or "").splitlines()):
             if line.startswith("##AI_RESULT_JSON##"):
                 result_line = line[len("##AI_RESULT_JSON##"):].strip()
                 break
@@ -122,7 +146,9 @@ def _run_generation(record_id: int) -> None:
         db.rollback()
         try:
             record = db.get(models.AiGenerationRecord, record_id)
-            if record is not None:
+            # 取消走 cancel 接口（先置 cancelled 再杀进程）；这里只为仍在 running 的失败收尾，
+            # 防止 kill 后的「异常退出」把 cancelled 覆盖成 failed
+            if record is not None and record.status == "running":
                 record.status = "failed"
                 record.error = f"{e}"[:2000]
                 record.duration_s = int(time.monotonic() - t0)

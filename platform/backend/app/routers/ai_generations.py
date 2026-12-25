@@ -10,7 +10,7 @@ from .. import models, schemas
 from ..auth import get_current_user
 from ..crud import log_operation
 from ..database import get_db
-from ..services.ai_case_generator import launch_generation
+from ..services.ai_case_generator import cancel_generation, launch_generation
 
 router = APIRouter(prefix="/api", tags=["AI用例生成"])
 
@@ -130,6 +130,27 @@ def get_generation(
     if not record:
         raise HTTPException(404, "生成记录不存在")
     return record
+
+
+@router.post("/ai-generations/{record_id}/cancel", response_model=schemas.MessageOut)
+def cancel_generation_route(
+    record_id: int,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    """终止进行中的探索任务：杀 browser-use 子进程、状态记 cancelled（余额不足/提示词发错时可撤）"""
+    record = db.get(models.AiGenerationRecord, record_id)
+    if not record:
+        raise HTTPException(404, "生成记录不存在")
+    if record.status != "running":
+        raise HTTPException(400, "该任务已结束，无需取消")
+    killed = cancel_generation(record_id)
+    record.status = "cancelled"
+    record.error = "用户手动取消" if killed else "任务已终止（子进程不在运行）"
+    record.duration_s = None  # 未走完，不计有效时长
+    db.commit()
+    log_operation(db, user, "cancel", "ai_generation", record.id, f"killed={killed}")
+    return {"message": "已终止探索任务，浏览器进程已回收" if killed else "任务已标记取消（子进程不在运行）"}
 
 
 @router.post("/ai-generations/{record_id}/confirm", response_model=schemas.MessageOut)

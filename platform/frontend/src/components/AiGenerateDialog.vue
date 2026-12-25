@@ -269,7 +269,10 @@ function statusTagType(s: string) {
   return s === 'success' ? 'success' : s === 'failed' ? 'danger' : 'warning'
 }
 function statusText(s: string) {
-  return s === 'success' ? '生成成功' : s === 'failed' ? '生成失败' : 'AI 探索中…'
+  if (s === 'success') return '生成成功'
+  if (s === 'failed') return '生成失败'
+  if (s === 'cancelled') return '已取消'
+  return 'AI 探索中…'
 }
 
 function onClosed() {
