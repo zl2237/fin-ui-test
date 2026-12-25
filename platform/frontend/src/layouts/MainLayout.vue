@@ -49,10 +49,9 @@
         router
         class="nav-menu"
         :collapse="collapsed"
-        unique-opened
         :default-openeds="[activeMenuGroup]"
       >
-        <!-- 二组手风琴：高频测试工作台 / 低频系统管理（资源配置+用户日志合并），unique-opened 同时只展开一组；
+        <!-- 两组导航（高频测试工作台 / 低频系统管理）可同时展开；
              默认展开当前页所在组（挂载时取值，之后展开状态交给用户）；
              折叠态（collapse）下 el-sub-menu 自动变为图标+hover 弹层，无需额外处理 -->
         <el-sub-menu index="workbench">
@@ -679,7 +678,7 @@ const MENU_PATHS = [
 // 子路由（如 /envs/edit/:id）下按段前缀匹配激活父菜单，避免导航上下文丢失
 const menuActive = computed(() => resolveMenuActive(route.path, MENU_PATHS))
 // 低频系统组路径——挂载时当前页在此列则默认展开 system 组，否则展开工作台
-// （default-openeds 仅初始生效，之后的展开/收起交给用户，unique-opened 同时只开一组）
+// （default-openeds 仅初始生效，之后的展开/收起交给用户，两组可同时展开）
 const SYSTEM_MENU_PATHS = ['/projects', '/envs', '/dictionary', '/tools', '/files', '/api-keys', '/users', '/operation-logs']
 const activeMenuGroup = computed(() =>
   SYSTEM_MENU_PATHS.some((p) => route.path.startsWith(p)) ? 'system' : 'workbench',
