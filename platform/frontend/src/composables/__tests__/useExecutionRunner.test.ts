@@ -122,7 +122,7 @@ describe('useExecutionRunner', () => {
     expect(ElMessage.warning).toHaveBeenCalledWith('执行超时：1/3 通过，其余请到执行记录查看')
   })
 
-  it('refreshWhileRunning：fetcher 返回 true 继续 / false 停止 / 抛错静默停止 / stop() 主动终止', async () => {
+  it('refreshWhileRunning：fetcher 返回 true 继续 / false 停止 / 抛错重试（连续 maxFailures 次才停）/ stop() 主动终止', async () => {
     const { result } = withSetup(() => useExecutionRunner())
     const fetcher = vi.fn().mockResolvedValue(true)
     const stop = result.refreshWhileRunning(fetcher, { interval: 10 })
@@ -140,10 +140,13 @@ describe('useExecutionRunner', () => {
     await vi.advanceTimersByTimeAsync(30)
     expect(ending).toHaveBeenCalledTimes(1)
 
+    // 抛错不再静默停（网络抖动会误杀轮询）：连续失败到 maxFailures（默认 5）才停
     const failing = vi.fn().mockRejectedValue(new Error('x'))
     result.refreshWhileRunning(failing, { interval: 10 })
+    await vi.advanceTimersByTimeAsync(50)  // 第 5 次失败后停止
+    expect(failing).toHaveBeenCalledTimes(5)
     await vi.advanceTimersByTimeAsync(30)
-    expect(failing).toHaveBeenCalledTimes(1)
+    expect(failing).toHaveBeenCalledTimes(5)
   })
 
 
