@@ -80,13 +80,16 @@ def validate_password_strength(password: str) -> tuple[bool, str]:
 
 
 # ============ Token ============
-def create_token(user_id: int, username: str, role: str) -> str:
-    """生成 token：base64(payload).base64(hmac_sig)"""
+# 有效期 7 天，可以提前作废：令牌里带着签发时的「令牌版本」，账号的版本一涨（改密码 / 重置密码 /
+# 改角色），此前签发的令牌全部失效（此前一经签发 7 天内一直有效，没有任何办法提前作废——审计 SEC-07）
+def create_token(user) -> str:
+    """生成 token：base64(payload).base64(hmac_sig)。账号的 id / 用户名 / 角色 / 令牌版本都取自用户行"""
     payload = {
-        "uid": user_id,
-        "username": username,
-        "role": role,
+        "uid": user.id,
+        "username": user.username,
+        "role": user.role,
         "exp": int(time.time()) + _TOKEN_EXPIRE_SECONDS,
+        "ver": _token_version(user),
     }
     payload_b64 = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = hmac.new(_SECRET_KEY.encode("utf-8"), payload_b64, hashlib.sha256).digest()
@@ -109,6 +112,18 @@ def decode_token(token: str) -> dict | None:
         return payload
     except (ValueError, KeyError, json.JSONDecodeError):
         return None
+
+
+def _token_version(user) -> int:
+    """账号当前的令牌版本。还没写进库的用户（列上的默认值要到写库时才有）按 0 算"""
+    return getattr(user, "token_version", 0) or 0
+
+
+def _is_current(payload: dict, user) -> bool:
+    """令牌签发之后，这个账号作废过令牌没有：版本对不上就是作废过的。
+    没有版本号的是发版之前签发的令牌，按 0 算——发版后谁都不用重新登录"""
+    version: object = payload.get("ver", 0)
+    return version == _token_version(user)
 
 
 # ============ API Key（外部触发用） ============
@@ -177,6 +192,8 @@ def get_current_user(
     user = db.query(models.User).filter(models.User.id == payload.get("uid")).first()
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户不存在")
+    if not _is_current(payload, user):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="登录已失效，请重新登录")
     return user
 
 

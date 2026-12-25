@@ -61,12 +61,15 @@ def _assert_last_admin_protection(db: Session, user: models.User, new_role: str)
 
 
 def update_role(db: Session, user: models.User, new_role: str, operator: models.User) -> models.User:
-    """修改角色：角色白名单 + 最后管理员保护"""
+    """修改角色：角色白名单 + 最后管理员保护；角色变化作废该用户已签发的令牌"""
     if new_role not in ("admin", "member"):
         raise HTTPException(400, "角色无效")
     _assert_last_admin_protection(db, user, new_role)
+    role_changed = user.role != new_role
     user.role = new_role
     user.updated_by = operator.id
+    if role_changed:
+        user.token_version = (user.token_version or 0) + 1
     db.commit()
     db.refresh(user)
     crud.log_operation(db, operator, "update", "user", user.id, user.username, f"修改角色为{new_role}")
@@ -114,6 +117,7 @@ def update_user_info(db: Session, user: models.User, data, operator: models.User
         changes.append(f"部门 -> {new_department or '空'}")
     if user.role != data.role:
         user.role = data.role
+        user.token_version = (user.token_version or 0) + 1  # 角色变化作废已签发令牌
         changes.append(f"角色 -> {data.role}")
     user.updated_by = operator.id
     db.commit()
@@ -124,7 +128,7 @@ def update_user_info(db: Session, user: models.User, data, operator: models.User
 
 
 def reset_password(db: Session, user: models.User, new_password: str, operator: models.User) -> None:
-    """重置密码：强度校验 + 清空失败计数/锁定状态"""
+    """重置密码：强度校验 + 清空失败计数/锁定状态 + 作废该用户已签发的令牌"""
     ok, msg = validate_password_strength(new_password)
     if not ok:
         raise HTTPException(400, msg)
@@ -132,6 +136,7 @@ def reset_password(db: Session, user: models.User, new_password: str, operator: 
     user.updated_by = operator.id
     user.failed_count = 0
     user.locked_until = None
+    user.token_version = (user.token_version or 0) + 1
     db.commit()
     crud.log_operation(db, operator, "update", "user", user.id, user.username, "重置密码")
 

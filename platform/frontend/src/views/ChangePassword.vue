@@ -16,6 +16,10 @@
         </div>
 
         <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="onSubmit">
+          <!-- 当前密码：主动改密必填（防止拿走会话的人改掉密码占号）；强制改密时不显示（刚登录已验证身份） -->
+          <el-form-item v-if="!store.user?.must_change_password" label="当前密码" prop="current_password">
+            <el-input v-model="form.current_password" type="password" show-password placeholder="输入当前密码以确认身份" :prefix-icon="Lock" size="large" />
+          </el-form-item>
           <el-form-item label="新密码" prop="new_password">
             <el-input v-model="form.new_password" type="password" show-password placeholder="至少 8 位，含字母和数字" :prefix-icon="Lock" size="large" @keyup.enter="onSubmit" />
           </el-form-item>
@@ -41,7 +45,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { Lock, WarningFilled } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores'
-import { authApi } from '@/api'
+import { authApi, setToken } from '@/api'
 
 const router = useRouter()
 const store = useAppStore()
@@ -50,11 +54,15 @@ const loading = ref(false)
 const formRef = ref<FormInstance>()
 
 const form = reactive({
+  current_password: '',
   new_password: '',
   confirm_password: '',
 })
 
 const rules: FormRules = {
+  current_password: [
+    { required: true, message: '请输入当前密码', trigger: 'blur' },
+  ],
   new_password: [
     { required: true, message: '请输入新密码', trigger: 'blur' },
     { min: 8, message: '密码至少 8 位', trigger: 'blur' },
@@ -90,7 +98,9 @@ async function onSubmit() {
     if (!valid) return
     loading.value = true
     try {
-      await authApi.changePassword(form.new_password)
+      // 改密会作废旧令牌（令牌版本 +1），响应里带新令牌：先存新令牌再取用户信息
+      const res = await authApi.changePassword(form.current_password, form.new_password)
+      setToken(res.token)
       await store.loadUser()
       ElMessage.success('密码修改成功')
       router.replace('/')

@@ -2095,11 +2095,23 @@ export interface components {
         };
         /**
          * ChangePasswordRequest
-         * @description 用户自助改密：仅需新密码（强制改密场景用户刚登录，已验证身份）
+         * @description 用户自助改密：当前密码（强制改密场景用户刚登录已验证身份，可不填）+ 新密码
          */
         ChangePasswordRequest: {
+            /** Current Password */
+            current_password?: string | null;
             /** New Password */
             new_password: string;
+        };
+        /**
+         * PasswordChangeOut
+         * @description 改密成功响应：消息 + 新令牌（旧令牌已随令牌版本加一作废，前端要立刻换新）
+         */
+        PasswordChangeOut: {
+            /** Message */
+            message: string;
+            /** Token */
+            token: string;
         };
         /**
          * CleanupResultOut
@@ -3874,7 +3886,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageOut"];
+                    "application/json": components["schemas"]["PasswordChangeOut"];
                 };
             };
             /** @description Validation Error */

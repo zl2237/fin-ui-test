@@ -26,7 +26,7 @@ def main() -> int:
 
     db = SessionLocal()
     u = db.query(models.User).filter(models.User.id == 1).first()
-    tok = create_token(u.id, u.username, u.role)
+    tok = create_token(u)
     db.close()
 
     ok_all = True

@@ -76,18 +76,24 @@ class TestPasswordStrength:
 
 
 class TestToken:
+    @staticmethod
+    def _user(uid: int, username: str, role: str, ver: int = 0):
+        from types import SimpleNamespace
+        return SimpleNamespace(id=uid, username=username, role=role, token_version=ver)
+
     def test_create_token_returns_string(self):
-        token = auth.create_token(1, "admin", "admin")
+        token = auth.create_token(self._user(1, "admin", "admin"))
         assert isinstance(token, str)
         assert "." in token
 
     def test_decode_valid_token(self):
-        token = auth.create_token(42, "testuser", "member")
+        token = auth.create_token(self._user(42, "testuser", "member"))
         payload = auth.decode_token(token)
         assert payload is not None
         assert payload["uid"] == 42
         assert payload["username"] == "testuser"
         assert payload["role"] == "member"
+        assert payload["ver"] == 0
         assert "exp" in payload
 
     def test_decode_invalid_token(self):
@@ -96,7 +102,7 @@ class TestToken:
         assert auth.decode_token("no_dot_here") is None
 
     def test_decode_tampered_payload(self):
-        token = auth.create_token(1, "admin", "admin")
+        token = auth.create_token(self._user(1, "admin", "admin"))
         payload_b64, sig_b64 = token.split(".", 1)
         # 篡改 payload：把 uid 改成 999
         payload = json.loads(base64.urlsafe_b64decode(payload_b64))
@@ -123,3 +129,20 @@ class TestToken:
         sig_b64 = base64.urlsafe_b64encode(sig)
         expired_token = f"{payload_b64.decode()}.{sig_b64.decode()}"
         assert auth.decode_token(expired_token) is None
+
+    def test_token_version_invalidates_old_tokens(self):
+        """令牌版本加一后，此前签发的令牌全部作废；新令牌有效"""
+        u = self._user(7, "u7", "member", ver=1)
+        old = auth.create_token(u)
+        u.token_version = 2
+        assert auth._is_current(auth.decode_token(old), u) is False
+        fresh = auth.create_token(u)
+        assert auth._is_current(auth.decode_token(fresh), u) is True
+
+    def test_pre_version_token_treated_as_version_zero(self):
+        """发版前签发的令牌没有 ver 字段，按 0 算：版本没涨过就继续有效，涨过即作废"""
+        payload = {"uid": 1, "username": "admin", "role": "admin", "exp": int(time.time()) + 3600}
+        u = self._user(1, "admin", "admin", ver=0)
+        assert auth._is_current(payload, u) is True
+        u.token_version = 1
+        assert auth._is_current(payload, u) is False

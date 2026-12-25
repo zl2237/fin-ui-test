@@ -396,8 +396,11 @@ export const authApi = {
   register: (username: string, password: string, name?: string) =>
     http.post<{ token: string; user: User }>('/auth/register', { username, password, name }).then((r) => r.data),
   me: () => http.get<User>('/auth/me').then((r) => r.data),
-  changePassword: (newPassword: string) =>
-    http.post<{ message: string }>('/auth/change-password', { new_password: newPassword }).then((r) => r.data),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    http.post<{ message: string; token: string }>('/auth/change-password', {
+      current_password: currentPassword || undefined,
+      new_password: newPassword,
+    }).then((r) => r.data),
   // 头像：上传（base64 data URL）/ 删除 / 按 id 查 / 按 username 查
   updateAvatar: (avatar: string) =>
     http.put<{ message: string }>('/auth/avatar', { avatar }).then((r) => r.data),

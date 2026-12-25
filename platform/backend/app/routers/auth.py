@@ -22,7 +22,7 @@ REGISTER_ENABLED = os.getenv("REGISTER_ENABLED", "0") == "1"
 @router.post("/login", response_model=schemas.LoginResponse)
 def login(data: schemas.LoginRequest, db: Session = Depends(get_db)):
     user = auth_domain.authenticate_user(db, data.username, data.password)
-    token = create_token(user.id, user.username, user.role)
+    token = create_token(user)
     return schemas.LoginResponse(
         token=token,
         user=schemas.UserOut.model_validate(user),
@@ -35,7 +35,7 @@ def register(data: schemas.RegisterRequest, db: Session = Depends(get_db)):
     if not REGISTER_ENABLED:
         raise HTTPException(403, "自助注册已关闭，请联系管理员开通账号")
     user = auth_domain.register_user(db, data)
-    token = create_token(user.id, user.username, user.role)
+    token = create_token(user)
     return schemas.LoginResponse(
         token=token,
         user=schemas.UserOut.model_validate(user),
@@ -47,7 +47,7 @@ def me(current: models.User = Depends(get_current_user)):
     return current
 
 
-@router.post("/change-password", response_model=schemas.MessageOut)
+@router.post("/change-password", response_model=schemas.PasswordChangeOut)
 def change_password(
     data: schemas.ChangePasswordRequest,
     current: models.User = Depends(get_current_user),
@@ -56,11 +56,14 @@ def change_password(
     """用户自助修改密码。
 
     用于默认 admin 首次登录强制改密，或用户主动修改自己的密码。
-    强制改密场景用户刚登录已验证身份，故不要求旧密码。
-    改密成功后清空 must_change_password 标记。
+    主动改密要验当前密码（强制改密场景用户刚登录已验证身份，不要求）。
+    改密成功后清空 must_change_password 标记，并作废此前签发的全部令牌
+    （令牌版本 +1），响应带新签发的令牌——前端要立刻替换本地令牌。
     """
-    auth_domain.change_password(db, current, data.new_password)
-    return {"message": "密码修改成功"}
+    auth_domain.change_password(db, current, data.new_password, data.current_password)
+    db.refresh(current)
+    token = create_token(current)
+    return {"message": "密码修改成功", "token": token}
 
 
 # ============ 头像管理 ============

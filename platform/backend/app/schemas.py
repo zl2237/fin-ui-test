@@ -108,8 +108,15 @@ class UserPasswordReset(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    """用户自助改密：仅需新密码（强制改密场景用户刚登录，已验证身份）"""
+    """用户自助改密：当前密码（强制改密场景用户刚登录已验证身份，可不填）+ 新密码"""
+    current_password: str | None = None
     new_password: str
+
+
+class PasswordChangeOut(BaseModel):
+    """改密成功响应：消息 + 新令牌（旧令牌已随令牌版本加一作废，前端要立刻换新）"""
+    message: str
+    token: str
 
 
 class AvatarUpdate(BaseModel):
