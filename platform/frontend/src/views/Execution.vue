@@ -220,7 +220,7 @@
       <el-form label-width="100px">
         <el-form-item label="保留天数">
           <el-input-number v-model="cleanupDays" :min="1" :max="365" />
-          <span style="margin-left: 8px; color: var(--app-text-muted); font-size: 12px">天前的记录将被删除</span>
+          <span style="margin-left: 8px; color: var(--app-text-muted); font-size: var(--fs-sm)">天前的记录将被删除</span>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -571,40 +571,40 @@ onUnmounted(() => {
 })
 </script>
 
+
 <style scoped>
+/* 页面骨架走全局 .page / .card 基准（style.css），此处只补布局所需的属性 */
 .page {
-  display: flex;
-  flex-direction: column;
   height: 100%;
-  gap: 12px;
 }
 .card {
-  flex: 1;
-  min-height: 0;
   overflow: auto;
-  background: var(--app-card);
-}
-/* 顶部工具栏统一走全局 .page-head 基准（style.css），此处仅保留本页布局所需的修正 */
-.page-head {
-  flex-shrink: 0;
 }
 .filter-count {
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
+  font-family: var(--app-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+/* 跨系统执行行：原生项目名 + 跨系统标签并排 */
+.exec-cross-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 /* 分页条：与其他列表页统一（右对齐、默认 10 条/页） */
 .pagination-wrap {
   display: flex;
   justify-content: flex-end;
-  margin-top: 12px;
+  margin-top: var(--sp-3);
 }
 /* 来源列：手动为常态弱文本；定时/方案触发用 tag 区分（见模板），方案 tag 可回链 */
 .plan-tag {
   cursor: pointer;
 }
 .trigger-manual {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
 }
 /* 数据行列：行号 + 首列值（hover 显示整行数据快照） */
@@ -614,14 +614,15 @@ onUnmounted(() => {
 }
 .ds-row-label {
   margin-left: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
+  font-family: var(--app-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .ds-row-none {
   color: var(--app-text-muted);
 }
 </style>
-
 <style>
 /* 数据行 tooltip（popper 挂 body，不能 scoped）：限宽限高 + 内部滚动，长值截断 */
 .ds-row-popper.el-popper {
@@ -637,9 +638,9 @@ onUnmounted(() => {
 .ds-row-popper .ds-row-item {
   display: flex;
   align-items: baseline;
-  gap: 8px;
-  font-size: 12px;
-  line-height: 1.6;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-sm);
 }
 .ds-row-popper .ds-row-key {
   flex-shrink: 0;
@@ -647,7 +648,7 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #c0c4cc;
+  color: var(--app-text-faint);
 }
 .ds-row-popper .ds-row-val {
   color: inherit;
@@ -659,7 +660,7 @@ onUnmounted(() => {
   overflow: hidden;
 }
 .ds-row-popper .ds-row-empty {
-  font-size: 12px;
-  color: #c0c4cc;
+  font-size: var(--fs-sm);
+  color: var(--app-text-faint);
 }
 </style>

@@ -1169,12 +1169,7 @@ function onGlobalKey(e: KeyboardEvent) {
 </script>
 
 <style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--app-bg);
-}
+/* 页面容器走全局 .page（实底面板 + 纵向 flex 满高），此处不再覆盖背景 */
 .main-head {
   display: flex;
   align-items: center;
@@ -1182,33 +1177,25 @@ function onGlobalKey(e: KeyboardEvent) {
   margin-bottom: 12px;
 }
 .main-title {
-  font-size: 15px;
+  font-size: var(--fs-md);
+  letter-spacing: -0.005em;
   font-weight: 600;
   color: var(--app-text);
 }
-/* 绑定数据集弹窗提示/空态（与 API 平台用例列表同款） */
-.bind-tip {
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  margin-bottom: 12px;
-  line-height: 1.6;
-}
-.bind-empty {
-  margin-top: 10px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-}
 /* 折叠箭头 .expand-icon/.expanded/.expand-spacer 已收敛至全局 style.css */
 .group-icon {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   color: var(--app-primary);
 }
+/* 主列表区计数徽标（侧栏计数走全局 .side-cnt） */
 .group-count {
   background: var(--app-primary);
-  color: #fff;
+  color: var(--app-text-inverse);
   border-radius: var(--app-radius-sm);
   padding: 1px 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
+  font-family: var(--app-font-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 500;
   min-width: 24px;
   text-align: center;
@@ -1232,7 +1219,7 @@ function onGlobalKey(e: KeyboardEvent) {
 .drag-handle {
   cursor: grab;
   color: var(--app-text-muted);
-  font-size: 16px;
+  font-size: var(--fs-lg);
 }
 .drag-handle:active {
   cursor: grabbing;
@@ -1243,14 +1230,15 @@ function onGlobalKey(e: KeyboardEvent) {
 }
 /* ===== 组合弹窗 ===== */
 .combine-tip {
-  font-size: 12px;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
   color: var(--app-text-muted);
   margin-bottom: 10px;
   line-height: 1.5;
 }
 .combine-list {
   border: 1px solid var(--app-border);
-  border-radius: var(--app-radius-sm);
+  border-radius: var(--app-radius);
   max-height: 260px;
   overflow-y: auto;
 }
@@ -1260,7 +1248,7 @@ function onGlobalKey(e: KeyboardEvent) {
   gap: 10px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--app-border);
-  background: var(--el-bg-color);
+  background: var(--app-card);
 }
 .combine-item:last-child {
   border-bottom: none;
@@ -1268,7 +1256,7 @@ function onGlobalKey(e: KeyboardEvent) {
 .combine-item .drag-handle {
   cursor: grab;
   color: var(--app-text-muted);
-  font-size: 16px;
+  font-size: var(--fs-lg);
   flex-shrink: 0;
 }
 .combine-item .drag-handle:active {
@@ -1283,7 +1271,8 @@ function onGlobalKey(e: KeyboardEvent) {
 }
 .combine-nodes {
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
   color: var(--app-text-muted);
 }
 /* ===== 定时任务：列表图标标识 + 弹窗 ===== */
@@ -1299,7 +1288,7 @@ function onGlobalKey(e: KeyboardEvent) {
 }
 /* 最近执行列的「从未执行」弱化样式 */
 .last-exec-none {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-faint);
 }
 /* 执行环境列：行内改绑下拉（严格绑定：未绑定时红色占位提示） */
@@ -1315,7 +1304,7 @@ function onGlobalKey(e: KeyboardEvent) {
   padding: 2px 2px;
 }
 .run-data-caret .el-icon {
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 /* 数据集绑定弹窗 */
 .bind-tip {
@@ -1323,15 +1312,15 @@ function onGlobalKey(e: KeyboardEvent) {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
+  color: var(--app-text-muted);
+  font-size: var(--fs-base);
   margin-bottom: 12px;
-  line-height: 1.6;
+  line-height: var(--lh-base);
 }
 .bind-empty {
   margin-top: 10px;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
+  color: var(--app-text-muted);
+  font-size: var(--fs-base);
 }
 </style>
 <!-- group-manage-dialog 全局样式已收敛至 style.css（原与 ApiManage 逐字符重复，两处漂移风险） -->

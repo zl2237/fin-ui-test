@@ -527,12 +527,7 @@ onUnmounted(destroySortable)
 </script>
 
 <style scoped>
-.page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--app-bg);
-}
+/* 两段式：外层 chrome 用 --app-bg（覆盖全局 .page 的实底），卡片是带边框的面板 */
 /* 保存按钮成功对勾：墨绿主按钮底上成功绿无对比度，随按钮文字色（白）走；
    保存后按钮随 dirty=false 禁用，文字色变化一并继承，始终可读 */
 .save-check {
@@ -543,14 +538,22 @@ onUnmounted(destroySortable)
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px 20px 20px;
+  padding: var(--sp-3) 20px 20px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--sp-3);
 }
 .member-card,
 .schedule-card {
   background: var(--app-card);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
+  box-shadow: none;
+}
+.member-card :deep(.el-card__header),
+.schedule-card :deep(.el-card__header) {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--app-border);
 }
 .card-head {
   display: flex;
@@ -561,11 +564,16 @@ onUnmounted(destroySortable)
 .head-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--app-text);
 }
 .member-count {
-  font-size: 12px;
+  font-size: var(--fs-sm);
+  font-weight: 400;
   color: var(--app-text-muted);
+  font-variant-numeric: tabular-nums;
 }
 /* 执行设置：模式 + 模式相关参数 + 描述 */
 .settings-strip {
@@ -573,18 +581,19 @@ onUnmounted(destroySortable)
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 8px 12px;
-  background: var(--el-fill-color-light);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--app-canvas-bg);
+  border: 1px solid var(--app-border);
   border-radius: var(--app-radius-sm);
 }
 .strip-label {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
   white-space: nowrap;
 }
 .strip-help {
   color: var(--app-text-faint);
-  font-size: 14px;
+  font-size: var(--fs-lg);
   cursor: help;
   flex-shrink: 0;
 }
@@ -594,7 +603,7 @@ onUnmounted(destroySortable)
 }
 /* 模式语义常显一行（短句；此前藏 ? 提示导致语义不可见） */
 .mode-hint {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-faint);
   line-height: 1.5;
   margin: 8px 2px 12px;
@@ -606,8 +615,10 @@ onUnmounted(destroySortable)
   max-height: 480px;
   overflow-y: auto;
 }
+/* 成员行：34px 定高 + 发丝线 */
 .member-item {
-  background: var(--el-bg-color);
+  background: var(--app-card);
+  transition: background 0.15s var(--app-ease);
 }
 .member-item:hover {
   background: var(--app-hover);
@@ -618,7 +629,7 @@ onUnmounted(destroySortable)
 .drag-handle {
   cursor: grab;
   color: var(--app-text-muted);
-  font-size: 16px;
+  font-size: var(--fs-lg);
   flex-shrink: 0;
 }
 .drag-handle:active {
@@ -641,7 +652,7 @@ onUnmounted(destroySortable)
   border-radius: 50%;
   background: var(--el-fill-color);
   text-align: center;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--app-text-muted);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -652,7 +663,7 @@ onUnmounted(destroySortable)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .member-config {
   display: flex;
@@ -662,7 +673,7 @@ onUnmounted(destroySortable)
   padding: 2px 12px 9px 68px;
 }
 .cfg-label {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
   white-space: nowrap;
 }
@@ -674,7 +685,7 @@ onUnmounted(destroySortable)
   flex-wrap: wrap;
 }
 .schedule-summary {
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--app-text);
 }
 .schedule-form {
@@ -684,7 +695,7 @@ onUnmounted(destroySortable)
   flex-wrap: wrap;
 }
 .schedule-empty {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-faint);
 }
 </style>

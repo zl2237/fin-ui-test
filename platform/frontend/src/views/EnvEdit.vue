@@ -99,8 +99,8 @@
           </div>
         </div>
 
-        <!-- 登录配置 -->
-        <div class="card-section">
+        <!-- 登录配置：六个分区里唯一做视觉抬升的一块（主色左边条） -->
+        <div class="card-section login-section">
           <div class="section-head">
             <span class="title">登录配置</span>
             <span class="grow" />
@@ -727,14 +727,15 @@ function onKeydown(e: KeyboardEvent) {
 .edit-header {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
+  gap: var(--sp-3);
+  padding: 10px 20px;
   background: var(--app-card);
   border-bottom: 1px solid var(--app-border);
 }
 .edit-title {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--app-text);
   flex: 1;
 }
@@ -745,7 +746,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 .dirty-tip {
   color: var(--app-warn-accent);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 /* 保存按钮成功对勾：墨绿主按钮底上成功绿无对比度，随按钮文字色（白）走；
    loading/禁用态文字色变化也一并继承，始终可读 */
@@ -756,30 +757,34 @@ function onKeydown(e: KeyboardEvent) {
 .edit-body {
   flex: 1;
   overflow: auto;
-  padding: 16px 20px;
+  padding: var(--sp-4) 20px;
 }
+/* 分区：实底面板 + 发丝线，不留投影（页面不靠阴影分层） */
 .card-section {
-  background: var(--app-card-solid);
-  border-radius: var(--app-radius-lg);
+  background: var(--app-card);
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius);
   padding: 18px 22px;
-  margin-bottom: 14px;
-  box-shadow: var(--app-shadow-sm);
+  margin-bottom: var(--sp-4);
+  box-shadow: none;
 }
-/* 分区头：标题 + 右侧动作（测试连接/测试登录） */
+/* 登录配置：唯一抬升的分区——主色左边条 */
+.login-section {
+  border-left: 3px solid var(--app-primary);
+}
+/* 分区头：标题 + 右侧动作（测试连接/测试登录）；标题 --fs-sm/600 + 底部发丝线 */
 .section-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 14px;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+  padding-bottom: var(--sp-2);
+  border-bottom: 1px solid var(--app-border);
 }
 .section-head .title {
-  font-size: 14px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--app-text);
-}
-.section-head .sub {
-  font-size: 12px;
-  color: var(--app-text-muted);
 }
 .section-head .grow {
   flex: 1;
@@ -797,6 +802,10 @@ function onKeydown(e: KeyboardEvent) {
 .form-grid .el-input-number {
   width: 100%;
 }
+/* 输入框统一 --fs-sm（全局已是该值，此处只兜底） */
+.form-grid :deep(.el-input__inner) {
+  font-size: var(--fs-sm);
+}
 .col-2 {
   grid-column: span 2;
 }
@@ -805,28 +814,19 @@ function onKeydown(e: KeyboardEvent) {
 }
 /* 标签旁 ? 提示（长说明全部收纳于此，不再铺文字段） */
 .lbl-help {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-faint);
   cursor: help;
   margin-left: 2px;
   vertical-align: -1px;
 }
-
-/* 有头模式被禁用时的原因说明（线上无图形服务） */
-.cap-blocked {
-  font-size: 12px;
-  color: var(--el-color-warning);
-  line-height: 1.5;
-  margin-top: 2px;
-  flex-basis: 100%;
-}
 /* 卡内分组条 */
 .group-title {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 18px 0 12px;
-  font-size: 13px;
+  gap: var(--sp-2);
+  margin: var(--sp-4) 0 var(--sp-3);
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--app-text);
 }
@@ -838,9 +838,50 @@ function onKeydown(e: KeyboardEvent) {
   background: var(--app-primary);
 }
 .group-title span {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 400;
   color: var(--app-text-muted);
+}
+/* ===== 加密配置：密钥对块 ===== */
+.cipher-name-select {
+  width: 130px;
+  margin-right: var(--sp-2);
+}
+.cipher-empty {
+  font-size: var(--fs-sm);
+  color: var(--app-text-muted);
+  padding: 6px 0 12px;
+}
+.key-pair-item {
+  border: 1px solid var(--app-border);
+  border-radius: var(--app-radius, 8px);
+  padding: 10px 14px 0;
+  margin-bottom: 10px;
+}
+.pair-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: 10px;
+}
+.pair-head .grow {
+  flex: 1;
+}
+.pair-name-input {
+  width: 240px;
+}
+.pair-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+.pair-grid .el-form-item {
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .pair-grid {
+    grid-template-columns: 1fr;
+  }
 }
 @media (max-width: 1100px) {
   .form-grid {
@@ -848,3 +889,17 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 </style>
+/* 分区头的补充说明行（UI 平台：截图识别范围等说明收进 .sub，不放常驻小字） */
+.section-head .sub {
+  font-size: var(--fs-sm);
+  color: var(--app-text-muted);
+}
+
+/* 有头模式被禁用时的原因说明（线上无图形服务） */
+.cap-blocked {
+  font-size: var(--fs-sm);
+  color: var(--app-warn-text);
+  line-height: var(--lh-sm);
+  margin-top: 2px;
+  flex-basis: 100%;
+}

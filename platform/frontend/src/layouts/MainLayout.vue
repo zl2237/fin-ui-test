@@ -1121,11 +1121,11 @@ onMounted(async () => {
 }
 .sidebar {
   position: relative;
-  /* 实底深墨青（与登录页品牌区同色，审计青同族）：工程面板，不做渐变 */
-  background: #0e2a33;
+  /* 实底品牌深墨青（与登录页品牌区同色，审计青同族）：工程面板，不做渐变 */
+  background: var(--app-brand-deep);
   border-right: none;
-  padding: 16px 12px;
-  transition: width 0.25s ease;
+  padding: 14px 10px;
+  transition: width 0.25s var(--app-ease);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1219,7 +1219,7 @@ onMounted(async () => {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
   font-weight: 600;
-  font-size: 15px;
+  font-size: var(--fs-md);
 }
 /* 顶部用户菜单头像 */
 .user-avatar {
@@ -1331,17 +1331,6 @@ onMounted(async () => {
   background: var(--app-card);
   border-bottom: 1px solid var(--app-border);
 }
-/* topbar 底部品牌色渐变线 */
-.topbar::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--app-primary) 40%, transparent) 30%, color-mix(in srgb, var(--app-primary) 40%, transparent) 70%, transparent);
-  pointer-events: none;
-}
 .topbar-left {
   display: flex;
   align-items: center;
@@ -1385,7 +1374,7 @@ onMounted(async () => {
   }
 }
 .topbar-breadcrumb {
-  font-size: 15px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1;
 }
@@ -1401,31 +1390,31 @@ onMounted(async () => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px !important;
+  padding: 3px 8px !important;
   background: var(--app-chip-bg);
-  border-radius: var(--app-radius-lg);
+  border-radius: var(--app-radius-sm);
 }
 .cmd-trigger-text {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
 }
 .cmd-trigger-kbd {
-  font-size: 11px;
+  font-size: var(--fs-2xs);
 }
 .topbar-selectors {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   align-items: center;
 }
 .user-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--app-radius-lg);
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: var(--app-radius-sm);
   background: var(--app-chip-bg);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   outline: none;
 }
 /* 键盘焦点可见：outline:none 的替换焦点环 */
@@ -1440,20 +1429,20 @@ onMounted(async () => {
   white-space: nowrap;
 }
 .main {
-  padding: 20px;
+  padding: 16px 20px;
   overflow: auto;
-  /* 极淡品牌色渐变：从顶部微蓝过渡到背景色，营造层次感 */
-  background: linear-gradient(180deg, color-mix(in srgb, var(--app-primary) 4%, transparent) 0%, var(--app-bg) 180px);
+  /* 纯页面底色：去顶部品牌色渐变（DESIGN.md §5，Linear 式更干净） */
+  background: var(--app-bg);
 }
 
 /* ===== 标签页栏 ===== */
 .tab-bar {
   display: flex;
   align-items: center;
-  height: 38px;
+  height: 36px;
   background: var(--app-sidebar);
   border-bottom: 1px solid var(--app-border);
-  padding: 0 8px;
+  padding: 0 6px;
   flex-shrink: 0;
 }
 .tab-scroll {
@@ -1478,16 +1467,16 @@ onMounted(async () => {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 28px;
+  gap: 6px;
+  height: 26px;
   padding: 0 10px;
   border-radius: var(--app-radius-sm);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s var(--app-ease), color 0.15s var(--app-ease);
 }
 /* ===== 标签页开关动画（TransitionGroup name="tab"；仅过渡 opacity/transform 合成器属性） ===== */
 .tab-enter-active,
@@ -1545,12 +1534,13 @@ onMounted(async () => {
   font-weight: 500;
 }
 /* active 态底部品牌色下划线 */
+/* active 态底部品牌色下划线：贴到标签栏底边线上（tab-item 26px 居中于 36px 栏，底边距 5px + 1px 压线） */
 .tab-item.active::after {
   content: '';
   position: absolute;
   left: 8px;
   right: 8px;
-  bottom: -1px;
+  bottom: -6px;
   height: 2px;
   background: var(--app-primary);
   border-radius: 1px;
@@ -1833,7 +1823,7 @@ html.theme-switching *::after {
 }
 .page-fade-enter-from {
   opacity: 0;
-  transform: translateY(8px);
+  transform: translateY(4px);
 }
 .page-fade-leave-to {
   opacity: 0;

@@ -72,9 +72,10 @@
               placement="top"
               popper-class="app-tip"
             >
-              <el-tag v-for="name in row.env_names" :key="name" size="small" effect="plain" class="env-tag">
-                {{ name }}
-              </el-tag>
+              <!-- 色点徽标与执行记录同源：测试/预发/生产一眼可辨，不再是无差别 tag -->
+              <span class="env-badges">
+                <EnvBadge v-for="name in row.env_names" :key="name" :name="name" />
+              </span>
             </el-tooltip>
             <span v-else class="no-schedule">—</span>
           </template>
@@ -141,7 +142,7 @@
         </el-table-column>
       </el-table>
       <!-- 客户端分页（方案列表量级小，筛选后本地切页） -->
-      <div v-if="filtered.length > pageSize" class="pager">
+      <div v-if="filtered.length > pageSize" class="pagination-wrap">
         <el-pagination
           v-model:current-page="page"
           :total="filtered.length"
@@ -193,6 +194,7 @@ import { storeToRefs } from 'pinia'
 import { formatTime, formatRelativeTime } from '@/utils/format'
 import { useExecutionRunner } from '@/composables/useExecutionRunner'
 import EmptyState from '@/components/EmptyState.vue'
+import EnvBadge from '@/components/EnvBadge.vue'
 import PlanExecuteDialog from '@/components/PlanExecuteDialog.vue'
 
 const router = useRouter()
@@ -360,51 +362,57 @@ watch(currentProjectId, (newId) => {
 </script>
 
 <style scoped>
+/* 页面容器走全局 .page（实底面板 + 纵向 flex 满高），此处只补全局没给的间距 */
 .page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
   gap: 12px;
 }
+/* 表格滚动容器：占满剩余高度（面板底色由全局 .page 提供） */
 .card {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  background: var(--app-card);
 }
 .page-head {
   flex-shrink: 0;
 }
 .filter-count {
   margin-left: 4px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
+  font-family: var(--app-font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--app-text-muted);
 }
 .plan-desc {
   margin-left: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
-}
-.env-tag {
-  margin-right: 4px;
-}
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 10px;
 }
 .next-run {
   margin-left: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
+  font-family: var(--app-font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--app-text-muted);
 }
+/* 多个环境徽标并排（色点 + 名称，与执行记录同款） */
+.env-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+/* 分页条：与用例/接口列表统一（右对齐，带 total 与每页条数） */
+.pagination-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
 .no-schedule {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-faint);
 }
 .concurrency-tip {
   margin-left: 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--app-text-muted);
 }
 </style>

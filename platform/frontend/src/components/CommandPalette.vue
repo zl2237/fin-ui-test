@@ -278,6 +278,7 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKey))
 defineExpose({ open, close })
 </script>
 
+
 <style scoped>
 .cmd-input-wrap {
   display: flex;
@@ -363,7 +364,6 @@ defineExpose({ open, close })
   color: var(--app-text-muted);
 }
 </style>
-
 <style>
 .cmd-palette .el-dialog__header {
   display: none;
