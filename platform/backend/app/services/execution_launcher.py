@@ -47,7 +47,7 @@ def build_launch_plan(db: Session, case, user_id: int, *,
     进一步收窄为指定 sheet（执行面板单发）；row_map 按 {dataset_id: [row_index]}
     多选圈定（执行面板按 sheet 选择弹窗）。run_count>1 时整套展开重复提交。"""
     if not getattr(case, "env_id", None):
-        raise ValueError(f"用例「{case.name}」未绑定执行环境，请先在用例编辑中选择")
+        raise ValueError(f"用例「{case.name}」未绑定执行环境，请先在用例列表的「执行环境」列选择")
     if getattr(case, "case_status", "confirmed") != "confirmed":
         raise ValueError(f"用例「{case.name}」为 AI 生成草稿，请先在用例列表转正后再执行")
     if not crud.get_environment(db, case.env_id):
