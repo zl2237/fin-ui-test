@@ -188,6 +188,12 @@ def _upsert_elements_and_scopes(db, project_id: int, user_id: int | None,
                                    created_by=user_id)
             db.add(obj)
             db.flush()
+        else:
+            # 同键复用不等于定位照旧：SUT 改版后旧定位多半已失效（本服务存在的意义
+            # 就是元素自适应），以本次真实探索到的候选覆盖，description 同步刷新
+            obj.strategies = _locator_strategies(st)
+            if st.element_desc or st.description:
+                obj.description = st.element_desc or st.description
         elem_map[key] = obj.id
     return elem_map
 
