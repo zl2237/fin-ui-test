@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from .. import crud, models, path_setup, schemas  # noqa: F401
-from ..auth import can_manage_project, get_current_user, require_project_manager
+from ..auth import get_current_user, require_project_manager
 from ..database import get_db
 
 router = APIRouter(prefix="/api/environments", tags=["环境"])

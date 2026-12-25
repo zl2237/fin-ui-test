@@ -261,8 +261,6 @@ class TestStorePhysicalFile:
         assert not list(tmp_path.glob(".upload-*"))
 
     def test_failed_write_leaves_no_partial_target(self, tmp_path):
-        import io
-
         class Broken:
             """读一半就报 IO 错的源流：模拟传输中途失败（落盘失败 → 无半截目标文件）"""
 

@@ -22,7 +22,6 @@ starlette>=0.48），故探索环节拆到独立 venv 子进程：
 import json
 import os
 import subprocess
-import sys
 import threading
 import time
 import tempfile
