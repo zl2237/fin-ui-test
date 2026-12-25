@@ -213,6 +213,10 @@ class TestCase(Base):
                           comment="最近一次执行开始时间（执行终结时回写；NULL=从未执行）")
     last_exec_status: Mapped[str | None] = mapped_column(String(20), nullable=True,
                           comment="最近一次执行的终态：success/failed/terminated（执行中不回写，保持上一次终态）")
+    case_status: Mapped[str] = mapped_column(String(20), nullable=False, default="confirmed", server_default="confirmed",
+                          comment="用例状态：confirmed 正式用例 / draft AI 生成草稿（转正前不可执行）")
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="manual", server_default="manual",
+                          comment="用例来源：manual 手工创建 / ai AI 生成（溯源字段）")
 
     project: Mapped["Project"] = relationship("Project", back_populates="test_cases")
     group: Mapped["CaseGroup | None"] = relationship("CaseGroup", back_populates="cases")
@@ -684,3 +688,64 @@ class ApiKey(Base):
 
     # 运行时填充的展示名（非数据库列，仅 API 响应用）
     created_by_name: ClassVar[str | None] = None
+
+
+class LlmConfig(Base):
+    """项目级 LLM 配置：AI 用例生成（browser-use）驱动模型。
+
+    一项目一配置（unique project_id）；api_key 明文落库——与 API 密钥
+    （哈希不可逆、无解密需求）不同，LLM key 必须原文回传给模型服务商，
+    属于调用凭据而非认证凭据，接口出参屏蔽、仅创建/更新时可写。
+    """
+    __tablename__ = "llm_configs"
+    __table_args__ = (
+        UniqueConstraint("project_id", name="uq_llm_config_project"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True, comment="主键ID")
+    project_id: Mapped[int] = mapped_column(Integer, ForeignKey("projects.id"), nullable=False, index=True, comment="所属项目ID")
+    provider: Mapped[str] = mapped_column(String(30), nullable=False, default="deepseek", server_default="deepseek",
+                          comment="服务商标识：deepseek / openai_compatible（OpenAI 兼容端点通用）")
+    model_name: Mapped[str] = mapped_column(String(100), nullable=False, default="deepseek-chat", server_default="deepseek-chat",
+                          comment="模型名：deepseek-chat / deepseek-reasoner 等")
+    base_url: Mapped[str] = mapped_column(String(200), nullable=False, default="https://api.deepseek.com/v1",
+                          server_default="https://api.deepseek.com/v1", comment="OpenAI 兼容 API 地址")
+    api_key: Mapped[str] = mapped_column(Text, nullable=False, comment="API Key（调用凭据，出参屏蔽）")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1", comment="是否启用")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.now, comment="创建时间")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.now, onupdate=datetime.now, comment="最近更新时间")
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="创建人 user_id")
+    updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="更新人 user_id")
+
+    project: Mapped["Project"] = relationship("Project")
+
+
+class AiGenerationRecord(Base):
+    """AI 用例生成记录：一次 browser-use 探索 → 一份草稿用例的全链路留痕。
+
+    status: running 探索中 / success 成功落库 / failed 失败；
+    result 存 Agent 结构化输出（步骤/元素/数据字段快照，供前端预览与溯源）；
+    case_id 指向生成的草稿用例（转正后仍保留溯源）。
+    """
+    __tablename__ = "ai_generation_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True, comment="主键ID")
+    project_id: Mapped[int] = mapped_column(Integer, ForeignKey("projects.id"), nullable=False, index=True, comment="所属项目ID")
+    env_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("environments.id"), nullable=True,
+                            comment="探索用的环境（取 base_url 作为入口；草稿用例亦绑定此环境）")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="running", server_default="running",
+                     comment="状态：running / success / failed")
+    task: Mapped[str] = mapped_column(Text, nullable=False, comment="用户输入的自然语言测试任务")
+    case_name: Mapped[str | None] = mapped_column(String(200), comment="生成用例名（Agent 命名，预览用；失败时为空）")
+    result: Mapped[Any] = mapped_column(JSON, nullable=True, comment="Agent 结构化输出快照：{steps, dataset_fields, ...}")
+    error: Mapped[str | None] = mapped_column(Text, comment="失败原因（失败时记录）")
+    steps_used: Mapped[int | None] = mapped_column(Integer, comment="Agent 实际执行步数（成本溯源）")
+    duration_s: Mapped[int | None] = mapped_column(Integer, comment="总耗时秒数（成本溯源）")
+    case_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("test_cases.id"), nullable=True,
+                      comment="生成的草稿用例ID（转正后保留，溯源用）")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.now, comment="创建时间")
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True, comment="发起人 user_id")
+
+    project: Mapped["Project"] = relationship("Project")
+    env: Mapped["Environment | None"] = relationship("Environment")
+    case: Mapped["TestCase | None"] = relationship("TestCase")

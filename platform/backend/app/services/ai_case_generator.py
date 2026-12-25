@@ -1,0 +1,301 @@
+"""AI 用例生成服务：browser-use Agent 探索站点 → 平台结构化用例资产落库。
+
+架构（2026-12-25 定案，进程隔离）：平台 venv 与 browser-use venv 依赖不可共存
+（fastapi 0.115.6 锁 starlette<0.42，browser-use 1.0 死锁 mcp==2.3.0 要求
+starlette>=0.48），故探索环节拆到独立 venv 子进程：
+
+    平台进程（本模块）                    探索子进程（scripts/browser_use_runner.py）
+    ┌────────────────────┐   payload    ┌──────────────────────────┐
+    │ 建 AiGenerationRecord │ ──────────→ │ browser-use Agent 探索站点 │
+    │ thread 等待子进程      │ ←────────── │ 结构化输出 JSON            │
+    │ 校验输出→映射落库      │   结果JSON   └──────────────────────────┘
+    └────────────────────┘
+
+落库映射（平台契约见 models/UiStep 词表）：
+- 画布节点 = 页面域（page_scope），节点内 ui_params.steps 动作组；
+- 元素一律入元素库（project_id + page_scope + element_key 唯一，复用优先），
+  步骤用 element_id 引用；
+- 数据驱动：fill 步骤带 data_field 的，value 写 ${base.字段}，值落 DataSet 行
+  （label=base，bound=True 进执行集）。
+生成用例一律 draft（case_status），转正前执行入口拒绝（见 execution_launcher）。
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import tempfile
+import traceback
+from pathlib import Path
+
+from .. import models
+from ..database import SessionLocal
+from .ai_case_schema import PROMPT_TEMPLATE, GeneratedCase  # noqa: F401  GeneratedCase 供类型引用
+
+# 探索子进程解释器：优先环境变量 BROWSER_USE_PYTHON，缺省取仓库同级
+# browser-use 项目 venv（d:/CODE/PyCharm/pythonProject/browser-use/.venv）
+_REPO_ROOT = Path(__file__).resolve().parents[5]  # .../platform/backend/app/services → pythonProject（项目根的上一级）
+
+
+def _runner_python() -> Path:
+    env = os.getenv("BROWSER_USE_PYTHON", "").strip()
+    if env:
+        return Path(env)
+    candidate = _REPO_ROOT / "browser-use" / ".venv" / "Scripts" / ("python.exe" if os.name == "nt" else "python")
+    return candidate
+
+
+def _locate_runner_script() -> Path:
+    return Path(__file__).resolve().parents[2] / "scripts" / "browser_use_runner.py"
+
+
+# 后台执行 ====================================================================
+
+def launch_generation(record_id: int) -> None:
+    """发起后台生成（非阻塞）：线程内驱动子进程探索 + 平台侧落库"""
+    threading.Thread(target=_run_generation, args=(record_id,), daemon=True,
+                     name=f"ai-gen-{record_id}").start()
+
+
+def _run_generation(record_id: int) -> None:
+    db = SessionLocal()
+    t0 = time.monotonic()
+    payload_path = None
+    try:
+        record = db.get(models.AiGenerationRecord, record_id)
+        if record is None or record.status != "running":
+            return
+        env = record.env
+        llm = db.query(models.LlmConfig).filter(
+            models.LlmConfig.project_id == record.project_id,
+            models.LlmConfig.enabled.is_(True)).first()
+        base_url = (env.base_url if env else "") or ""
+        if not base_url:
+            raise ValueError("绑定环境缺少 base_url，无法确定探索入口")
+        bu_python = _runner_python()
+        if not bu_python.exists():
+            raise RuntimeError(
+                f"browser-use 探索解释器不存在：{bu_python}。"
+                "请配置环境变量 BROWSER_USE_PYTHON 指向安装了 browser-use 的 python 解释器")
+
+        task_prompt = PROMPT_TEMPLATE.format(
+            task=record.task, base_url=base_url,
+            case_name_hint=record.case_name or "AI生成")
+        fd, payload_path = tempfile.mkstemp(suffix=".json", prefix="ai_gen_")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"task_prompt": task_prompt,
+                       "model_name": llm.model_name,
+                       "base_url": llm.base_url,
+                       "headless": True}, f, ensure_ascii=False)
+
+        proc = subprocess.run(
+            [str(bu_python), str(_locate_runner_script()), payload_path],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=1800,  # 探索上限 30 分钟，防任务失控烧 token
+            cwd=str(Path(bu_python).parent.parent),  # browser-use venv 根：其 .env（若有）生效
+            env={**os.environ, "DEEPSEEK_API_KEY": llm.api_key})  # Key 走环境变量，不落盘
+        if proc.returncode != 0:
+            raise RuntimeError(f"探索子进程异常退出（exit={proc.returncode}）：{proc.stderr[-800:]}")
+
+        result_line = None
+        for line in reversed((proc.stdout or "").splitlines()):
+            if line.startswith("##AI_RESULT_JSON##"):
+                result_line = line[len("##AI_RESULT_JSON##"):].strip()
+                break
+        if not result_line:
+            raise RuntimeError(f"探索子进程未返回结果 JSON：stdout 尾部 {proc.stdout[-300:]}")
+        outcome = json.loads(result_line)
+        if not outcome.get("ok"):
+            raise RuntimeError(f"Agent 探索失败：{outcome.get('error')}")
+
+        parsed = GeneratedCase.model_validate(outcome["data"])
+        case = _map_to_platform_case(db, record, parsed)
+        db.commit()
+        record.status = "success"
+        record.case_name = parsed.case_name
+        record.case_id = case.id
+        record.result = json.loads(parsed.model_dump_json())
+        record.steps_used = outcome.get("steps_used") or len(parsed.steps)
+        record.duration_s = outcome.get("duration_s") or int(time.monotonic() - t0)
+        db.commit()
+    except Exception as e:  # 任何失败都落库留痕，前端轮询可见
+        db.rollback()
+        try:
+            record = db.get(models.AiGenerationRecord, record_id)
+            if record is not None:
+                record.status = "failed"
+                record.error = f"{e}"[:2000]
+                record.duration_s = int(time.monotonic() - t0)
+                db.commit()
+        except Exception:
+            traceback.print_exc()
+    finally:
+        if payload_path:
+            try:
+                os.unlink(payload_path)
+            except OSError:
+                pass
+        db.close()
+
+
+# 落库映射 ====================================================================
+
+def _locator_strategies(step) -> dict:
+    """Agent 定位候选 → 平台多策略字典（ui_runtime 按优先级链解析，首个命中即用）"""
+    s: dict[str, str] = {}
+    if step.css:
+        s["css"] = step.css
+    if step.xpath:
+        s["xpath"] = step.xpath
+        s["full_xpath"] = step.xpath
+    if step.placeholder:
+        s["placeholder"] = step.placeholder
+    if step.text:
+        s["text"] = step.text
+    return s
+
+
+def _upsert_elements_and_scopes(db, project_id: int, user_id: int | None,
+                                parsed: GeneratedCase) -> dict[tuple[str, str], int]:
+    """元素库/页面域字典落库：同 (page_scope, element_key) 复用已有元素（返回 element_id 映射）"""
+    scope_zh = {s.scope: s.zh for s in parsed.scopes}
+    for scope, zh in scope_zh.items():
+        label = db.query(models.PageScopeLabel).filter(
+            models.PageScopeLabel.project_id == project_id,
+            models.PageScopeLabel.page_scope == scope).first()
+        if not label:
+            db.add(models.PageScopeLabel(project_id=project_id, page_scope=scope,
+                                         label=zh or scope, created_by=user_id))
+        elif zh and label.label != zh:
+            label.label = zh
+
+    elem_map: dict[tuple[str, str], int] = {}
+    existing = {(e.page_scope, e.element_key): e
+                for e in db.query(models.UiElement)
+                .filter(models.UiElement.project_id == project_id).all()}
+    for st in parsed.steps:
+        if not st.element_key or st.element_key in ("", "none"):
+            continue
+        key = (st.page_scope, st.element_key)
+        if key in elem_map:
+            continue
+        obj = existing.get(key)
+        if obj is None:
+            obj = models.UiElement(project_id=project_id, page_scope=st.page_scope,
+                                   element_key=st.element_key,
+                                   strategies=_locator_strategies(st),
+                                   description=st.element_desc or st.description,
+                                   created_by=user_id)
+            db.add(obj)
+            db.flush()
+        elem_map[key] = obj.id
+    return elem_map
+
+
+def _build_steps(elem_map: dict[tuple[str, str], int],
+                 parsed: GeneratedCase) -> list[dict]:
+    """Agent 步骤 → UiStep 动作组（交互元素一律 element_id 引用元素库）"""
+    out: list[dict] = []
+    for st in parsed.steps:
+        step: dict = {"action": st.action}
+        if st.action == "goto":
+            step["url"] = st.url or ""
+            step["wait_for"] = "load"
+        elif st.action == "wait":
+            try:
+                step["value"] = int(st.value or 1000)
+            except (TypeError, ValueError):
+                step["value"] = 1000
+        elif st.action == "screenshot":
+            pass
+        else:  # click / fill / select_option / check / press
+            el_id = elem_map.get((st.page_scope, st.element_key or ""))
+            if el_id is None:
+                # Agent 未给可用元素键（防御）：退化为文本定位，不阻断生成
+                step["element"] = {"strategy": "text", "value": st.element_desc or st.description}
+            else:
+                step["element"] = {"element_id": el_id}
+            if st.action in ("fill", "type"):
+                step["action"] = "fill"
+                # 数据驱动：带 data_field 的值写 ${base.字段} 引用，运行时从数据集取
+                step["value"] = f"${{base.{st.data_field}}}" if st.data_field else (st.value or "")
+            elif st.action == "select_option":
+                step["values"] = [f"${{base.{st.data_field}}}"] if st.data_field else (st.values or ([st.value] if st.value else []))
+            elif st.action == "press":
+                step["value"] = st.value or "Enter"
+        out.append(step)
+    return out
+
+
+def _map_to_platform_case(db, record: models.AiGenerationRecord,
+                          parsed: GeneratedCase) -> models.TestCase:
+    """结构化输出 → 平台资产：草稿用例 + 节点配置 + 元素库 + 数据集（调用方提交事务）"""
+    project_id = record.project_id
+    user_id = record.created_by
+    elem_map = _upsert_elements_and_scopes(db, project_id, user_id, parsed)
+
+    # 步骤按页面域分组 → 一域一节点（画布节点即页面域契约）
+    node_order: list[str] = []
+    steps_idx_by_scope: dict[str, list[int]] = {}
+    for j, st in enumerate(parsed.steps):
+        if st.page_scope not in steps_idx_by_scope:
+            steps_idx_by_scope[st.page_scope] = []
+            node_order.append(st.page_scope)
+        steps_idx_by_scope[st.page_scope].append(j)
+
+    all_ui_steps = _build_steps(elem_map, parsed)
+    scope_zh = {s.scope: s.zh for s in parsed.scopes}
+
+    nodes, edges, node_configs = [], [], []
+    for i, scope in enumerate(node_order):
+        node_id = f"node_{i + 1}"
+        ui_steps = [all_ui_steps[j] for j in steps_idx_by_scope[scope]]
+        first = ui_steps[0] if ui_steps else None
+        if first and first.get("action") != "goto":
+            ui_steps.insert(0, {"action": "goto",
+                                "url": (record.env.base_url if record.env else "") or "",
+                                "wait_for": "load"})
+        nodes.append({
+            "id": node_id,
+            "position": {"x": 80 + i * 260, "y": 80},
+            "label": scope_zh.get(scope) or scope,
+            "data": {"label": scope_zh.get(scope) or scope, "step_type": "ui",
+                     "scope": scope, "ui_action": "steps",
+                     "ui_steps_len": max(1, len(ui_steps))},
+        })
+        node_configs.append({
+            "node_id": node_id, "api_id": None, "step_type": "ui",
+            "ui_params": {"scope": scope, "steps": ui_steps},
+            "pre_process": [], "post_extract": [], "assertions": [], "wait_after_ms": 0,
+        })
+        if i > 0:
+            edges.append({"id": f"edge_{i}", "source": f"node_{i}", "target": node_id})
+
+    case = models.TestCase(
+        project_id=project_id,
+        name=parsed.case_name[:200],
+        description=parsed.description,
+        dag_config={"nodes": nodes, "edges": edges},
+        env_id=record.env_id,
+        case_status="draft",
+        source="ai",
+        created_by=user_id, updated_by=user_id,
+    )
+    db.add(case)
+    db.flush()
+    for nc in node_configs:
+        db.add(models.CaseNodeConfig(case_id=case.id, **nc))
+
+    # 数据集：数据驱动字段（sheet 契约：label 为 ${} 引用命名空间）
+    if parsed.dataset_fields:
+        ds = models.DataSet(project_id=project_id, case_id=case.id,
+                            name="AI生成基础数据",
+                            description="AI 生成用例的数据驱动字段（编辑示例值/新增行实现多场景）",
+                            bound=True, created_by=user_id)
+        db.add(ds)
+        db.flush()
+        db.add(models.DataSetRow(dataset_id=ds.id, row_index=1, label="base",
+                                 data=dict(parsed.dataset_fields),
+                                 field_desc={k: k for k in parsed.dataset_fields}))
+    return case

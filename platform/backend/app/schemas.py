@@ -1133,3 +1133,50 @@ class ApiKeyOut(ORMBase):
 class ApiKeyCreatedOut(ApiKeyOut):
     """创建响应：附明文 api_key——仅此一次返回，关闭弹窗后不可再查"""
     api_key: str
+
+
+# ============ AI 用例生成（browser-use） ============
+class LlmConfigIn(BaseModel):
+    """项目级 LLM 配置（一项目一配置，覆盖式保存）
+
+    api_key 仅在需要更换时传入：更新时缺省表示保留原 Key（掩码回显不可逆）；首次创建必填。"""
+    provider: str = Field(default="deepseek", max_length=30, description="deepseek / openai_compatible")
+    model_name: str = Field(default="deepseek-chat", max_length=100, description="模型名")
+    base_url: str = Field(default="https://api.deepseek.com/v1", max_length=200, description="OpenAI 兼容 API 地址")
+    api_key: str | None = Field(default=None, description="API Key（调用凭据；更新时缺省=保留原值）")
+    enabled: bool = True
+
+
+class LlmConfigOut(BaseModel):
+    """LLM 配置出参：api_key 只回显尾 4 位（sk-****abcd），防止前端泄露"""
+    id: int
+    project_id: int
+    provider: str
+    model_name: str
+    base_url: str
+    api_key_masked: str
+    enabled: bool
+    updated_at: datetime | None = None
+
+
+class AiGenerationCreateIn(BaseModel):
+    """发起 AI 用例生成：自然语言任务 + 探索入口环境"""
+    task: str = Field(min_length=2, max_length=2000, description="自然语言测试任务，可含登录账号等敏感信息")
+    env_id: int = Field(description="探索入口环境（取 base_url 作为首页）")
+    case_name: str | None = Field(default=None, max_length=200, description="可选：指定生成用例名（缺省由 Agent 命名）")
+
+
+class AiGenerationOut(ORMBase):
+    """生成记录出参：result 为 Agent 结构化输出快照（步骤/元素/数据字段）"""
+    id: int
+    project_id: int
+    env_id: int | None = None
+    status: str
+    task: str
+    case_name: str | None = None
+    result: dict | None = None
+    error: str | None = None
+    steps_used: int | None = None
+    duration_s: int | None = None
+    case_id: int | None = None
+    created_at: datetime | None = None

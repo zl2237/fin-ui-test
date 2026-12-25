@@ -48,6 +48,8 @@ def build_launch_plan(db: Session, case, user_id: int, *,
     多选圈定（执行面板按 sheet 选择弹窗）。run_count>1 时整套展开重复提交。"""
     if not getattr(case, "env_id", None):
         raise ValueError(f"用例「{case.name}」未绑定执行环境，请先在用例编辑中选择")
+    if getattr(case, "case_status", "confirmed") != "confirmed":
+        raise ValueError(f"用例「{case.name}」为 AI 生成草稿，请先在用例列表转正后再执行")
     if not crud.get_environment(db, case.env_id):
         raise ValueError(f"用例「{case.name}」绑定的环境已不存在（id={case.env_id}），请重新绑定")
     plan_items = dataset_service.plan_case_expansion(
