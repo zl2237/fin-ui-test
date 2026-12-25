@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import models
 from app.services import plan_executor
 from app.services.plan_executor import run_plan, validate_plan_items
 
@@ -179,3 +180,60 @@ class TestRunPlan:
         with pytest.raises(ValueError, match="已不存在"):
             run_plan(DB(), plan, 22)
         assert stubbed.built == []
+
+
+# ===== 方案列表 env_names 聚合（路由内联助手，环境跟成员用例走） =====
+
+class _AttachDb:
+    """_attach_env_names 的查询链 fake：按模型类分发预置行（filter/in_ 链式透传）"""
+
+    def __init__(self, items=(), cases=(), envs=()):
+        self._data = {models.ExecutionPlanItem: list(items),
+                      models.TestCase: list(cases),
+                      models.Environment: list(envs)}
+
+    def query(self, model):
+        rows = self._data[model]
+
+        class _Q:
+            def filter(self, *_a):
+                return self
+
+            def all(self):
+                return rows
+
+        return _Q()
+
+
+class TestAttachEnvNames:
+    def test_dedup_same_env_members(self):
+        from app.routers.plans import _attach_env_names
+
+        db = _AttachDb(
+            items=[SimpleNamespace(plan_id=1, case_id=11), SimpleNamespace(plan_id=1, case_id=12)],
+            cases=[SimpleNamespace(id=11, env_id=5), SimpleNamespace(id=12, env_id=5)],
+            envs=[SimpleNamespace(id=5, name="测试环境")],
+        )
+        plan = SimpleNamespace(id=1)
+        _attach_env_names(db, [plan])
+        assert plan.env_names == ["测试环境"], "同环境多成员应去重为一个名称"
+
+    def test_unbound_or_dangling_contribute_nothing(self):
+        from app.routers.plans import _attach_env_names
+
+        db = _AttachDb(
+            items=[SimpleNamespace(plan_id=2, case_id=21), SimpleNamespace(plan_id=2, case_id=404)],
+            cases=[SimpleNamespace(id=21, env_id=None)],
+            envs=[],
+        )
+        plan = SimpleNamespace(id=2)
+        _attach_env_names(db, [plan])
+        assert plan.env_names == [], "未绑环境/悬空成员不贡献名称"
+
+    def test_plan_without_members_gets_empty(self):
+        from app.routers.plans import _attach_env_names
+
+        db = _AttachDb()
+        plan = SimpleNamespace(id=3)
+        _attach_env_names(db, [plan])
+        assert plan.env_names == []

@@ -62,10 +62,40 @@ def _fill_detail(db: Session, obj: models.ExecutionPlan) -> schemas.ExecutionPla
     return out
 
 
+def _attach_env_names(db: Session, objs: list[models.ExecutionPlan]) -> None:
+    """每项挂 env_names（成员用例绑定环境的去重名称，展示字段非列）。
+
+    环境跟用例走（用例 env_id），方案本身不存环境；成员悬空或用例未绑环境
+    时不贡献名称。三次批量查询（items/cases/envs），不给列表页添 N+1。"""
+    if not objs:
+        return
+    items = db.query(models.ExecutionPlanItem).filter(
+        models.ExecutionPlanItem.plan_id.in_([o.id for o in objs])).all()
+    case_ids = {i.case_id for i in items}
+    case_env: dict[int, int] = {}
+    if case_ids:
+        for c in db.query(models.TestCase).filter(models.TestCase.id.in_(case_ids)).all():
+            if c.env_id:
+                case_env[c.id] = c.env_id
+    env_names: dict[int, str] = {}
+    env_ids = set(case_env.values())
+    if env_ids:
+        for e in db.query(models.Environment).filter(models.Environment.id.in_(env_ids)).all():
+            env_names[e.id] = e.name
+    by_plan: dict[int, list[str]] = {}
+    for i in items:
+        name = env_names.get(case_env.get(i.case_id, -1))
+        if name and name not in by_plan.setdefault(i.plan_id, []):
+            by_plan[i.plan_id].append(name)
+    for o in objs:
+        o.env_names = by_plan.get(o.id, [])
+
+
 @router.get("", response_model=list[schemas.ExecutionPlanOut])
 def list_plans(project_id: int | None = None, db: Session = Depends(get_db),
                user: models.User = Depends(get_current_user)):
-    """方案列表（新→旧）：item_count 数据库端聚合，next_run_at 由调度器回写"""
+    """方案列表（新→旧）：item_count 数据库端聚合，next_run_at 由调度器回写；
+    env_names = 成员用例绑定环境的去重名称（环境跟用例走，方案本身不存环境）"""
     q = db.query(models.ExecutionPlan)
     if project_id is not None:
         q = q.filter(models.ExecutionPlan.project_id == project_id)
@@ -79,6 +109,7 @@ def list_plans(project_id: int | None = None, db: Session = Depends(get_db),
     for o in objs:
         o.item_count = counts.get(o.id, 0)
         crud.fill_audit_names(db, o)
+    _attach_env_names(db, objs)
     return objs
 
 

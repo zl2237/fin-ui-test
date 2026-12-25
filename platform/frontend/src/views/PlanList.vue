@@ -14,7 +14,23 @@
         >
           <el-option v-for="p in store.projects" :key="p.id" :label="p.name" :value="p.id" />
         </el-select>
-        <span class="filter-count">共 {{ list.length }} 个方案</span>
+        <el-input
+          v-model="filterKeyword"
+          style="width: 190px"
+          placeholder="搜索方案名称 / 描述"
+          clearable
+          :prefix-icon="Search"
+        />
+        <el-select
+          v-model="filterEnv"
+          style="width: 150px"
+          placeholder="环境（成员用例）"
+          clearable
+          filterable
+        >
+          <el-option v-for="name in envOptions" :key="name" :label="name" :value="name" />
+        </el-select>
+        <span class="filter-count">共 {{ filtered.length }} 个方案</span>
       </div>
       <div class="head-right">
         <el-button type="primary" :icon="Plus" @click="openCreate">新建方案</el-button>
@@ -28,7 +44,7 @@
         <el-button size="small" @click="load">重试</el-button>
       </div>
       <el-skeleton v-else-if="loading" :rows="6" animated class="skeleton-wrap" />
-      <el-table v-else :data="list" stripe size="small" row-key="id">
+      <el-table v-else :data="paged" stripe size="small" row-key="id">
         <template #empty>
           <EmptyState description="暂无执行方案" :image-size="80">
             <el-button type="primary" @click="openCreate">新建第一个方案</el-button>
@@ -46,6 +62,21 @@
         <el-table-column label="项目" min-width="110" show-overflow-tooltip>
           <template #default="{ row }">
             {{ store.projects.find(p => p.id === row.project_id)?.name || (row.project_id ? `#${row.project_id}` : '全部项目') }}
+          </template>
+        </el-table-column>
+        <el-table-column label="环境" min-width="110" show-overflow-tooltip>
+          <template #default="{ row }">
+            <el-tooltip
+              v-if="(row.env_names || []).length"
+              content="成员用例绑定的被测环境（环境跟用例走）"
+              placement="top"
+              popper-class="app-tip"
+            >
+              <el-tag v-for="name in row.env_names" :key="name" size="small" effect="plain" class="env-tag">
+                {{ name }}
+              </el-tag>
+            </el-tooltip>
+            <span v-else class="no-schedule">—</span>
           </template>
         </el-table-column>
         <el-table-column label="成员" width="70" align="center">
@@ -109,6 +140,16 @@
           </template>
         </el-table-column>
       </el-table>
+      <!-- 客户端分页（方案列表量级小，筛选后本地切页） -->
+      <div v-if="filtered.length > pageSize" class="pager">
+        <el-pagination
+          v-model:current-page="page"
+          :total="filtered.length"
+          :page-size="pageSize"
+          layout="prev, pager, next"
+          background
+        />
+      </div>
     </el-card>
 
     <!-- 新建方案：先建壳（名称/并发），成员与定时在编辑页配置 -->
@@ -142,10 +183,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, VideoPlay, DataAnalysis, Edit, Delete, WarningFilled } from '@element-plus/icons-vue'
+import { Plus, VideoPlay, DataAnalysis, Edit, Delete, WarningFilled, Search } from '@element-plus/icons-vue'
 import { envApi, planApi, type ExecutionPlan } from '@/api'
 import { useAppStore } from '@/stores'
 import { storeToRefs } from 'pinia'
@@ -163,6 +204,28 @@ const list = ref<ExecutionPlan[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const filterProjectId = ref<number | null>(currentProjectId.value)
+const filterKeyword = ref('')
+const filterEnv = ref<string | null>(null)
+const page = ref(1)
+const pageSize = 10
+
+// 名称/描述关键字 + 环境（成员用例绑定环境聚合）客户端过滤；项目筛选走服务端
+const filtered = computed(() => {
+  const kw = filterKeyword.value.trim().toLowerCase()
+  return list.value.filter((row) => {
+    if (kw && !`${row.name} ${row.description || ''}`.toLowerCase().includes(kw)) return false
+    if (filterEnv.value && !(row.env_names || []).includes(filterEnv.value)) return false
+    return true
+  })
+})
+const paged = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const envOptions = computed(() =>
+  [...new Set(list.value.flatMap((row) => row.env_names || []))])
+
+// 筛选变化回到第一页；被筛走的行不会再占着页码
+watch([filterKeyword, filterEnv], () => {
+  page.value = 1
+})
 
 /** 浏览器槽位上限（UI_BROWSER_CONCURRENCY）：新建方案并发输入框动态 max（后端保存强校验兜底） */
 const uiSlots = ref(2)
@@ -321,6 +384,14 @@ watch(currentProjectId, (newId) => {
   margin-left: 6px;
   font-size: 12px;
   color: var(--app-text-muted);
+}
+.env-tag {
+  margin-right: 4px;
+}
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
 }
 .next-run {
   margin-left: 6px;
