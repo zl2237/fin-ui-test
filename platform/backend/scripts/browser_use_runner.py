@@ -7,6 +7,9 @@ payload: {task_prompt, model_name, base_url, api_key, headless}
     ##AI_RESULT_JSON##{"ok": true, "data": {...GeneratedCase...}, "steps_used": N, "duration_s": S}
     ##AI_RESULT_JSON##{"ok": false, "error": "..."}
 平台侧 ai_case_generator 解析这两行，本脚本的其余输出均为日志噪音。
+
+browser-use 版本兼容（2026-12-26）：服务器 1.0.x 的 run() 返回 AgentHistoryList，
+无按步 history，轨迹从 messages（pydantic-ai）重建；0.x 走 agent.history 旧路径。
 """
 import json
 import sys
@@ -20,9 +23,64 @@ from ai_case_schema import GeneratedCase  # noqa: E402
 import os
 
 
-def _extract_trace(agent) -> list:
-    """从 agent 历史提取逐步轨迹：第几步、目标、动作、成功与否、错误。
-    提取尽力而为（browser-use 内部结构变化时降级为空，不影响主流程）。"""
+def _new_step() -> dict:
+    return {"goal": "", "actions": [], "results": []}
+
+
+def _extract_trace_v1(result) -> list:
+    """browser-use 1.0：从 run() 返回的 AgentHistoryList.messages（pydantic-ai）重建轨迹。
+    每个 ModelResponse 记为一步：TextPart→goal、ToolCallPart→actions；
+    紧随的 ToolReturnPart/RetryPromptPart 记为该步 results（成败/错误/产出）。"""
+    steps: list = []
+    cur: dict | None = None
+    try:
+        for msg in getattr(result, "messages", None) or []:
+            kind = type(msg).__name__
+            for p in getattr(msg, "parts", None) or []:
+                cls = type(p).__name__
+                if kind == "ModelResponse":
+                    if cls == "TextPart":
+                        if cur is None:
+                            cur = _new_step()
+                            steps.append(cur)
+                        goal = str(getattr(p, "content", "") or "")
+                        cur["goal"] = (cur["goal"] + " " + goal).strip()[:300]
+                    elif cls in ("ToolCallPart", "NativeToolCallPart"):
+                        if cur is None:
+                            cur = _new_step()
+                            steps.append(cur)
+                        args = getattr(p, "args", None)
+                        args_s = (args if isinstance(args, str)
+                                  else json.dumps(args, ensure_ascii=False, default=str)) if args is not None else ""
+                        cur["actions"].append(json.dumps(
+                            {str(getattr(p, "tool_name", "tool") or "tool"): args_s[:200]},
+                            ensure_ascii=False, default=str)[:300])
+                elif kind == "ModelRequest":
+                    if cls in ("ToolReturnPart", "NativeToolReturnPart"):
+                        if cur is None:
+                            cur = _new_step()
+                            steps.append(cur)
+                        cur["results"].append({
+                            "success": True,
+                            "extracted": str(getattr(p, "content", ""))[:300],
+                        })
+                    elif cls == "RetryPromptPart":
+                        if cur is None:
+                            cur = _new_step()
+                            steps.append(cur)
+                        cur["results"].append({
+                            "success": False,
+                            "error": str(getattr(p, "content", ""))[:300],
+                        })
+    except Exception as e:  # 轨迹提取失败不影响结果回传
+        steps.append({"extract_error": f"{type(e).__name__}: {e}"})
+    for i, s in enumerate(steps):
+        s["step"] = i + 1
+    return steps
+
+
+def _extract_trace_0x(agent) -> list:
+    """browser-use 0.x：按步 history 提取（本地开发 venv 兼容路径）。"""
     steps: list = []
     try:
         for item in agent.history.history:
@@ -63,6 +121,23 @@ def _extract_trace(agent) -> list:
     return steps
 
 
+def _pick_structured(result):
+    """从 run 结果提取结构化输出：1.0 仅 status=='completed' 时 structured_output 有值；
+    未完成时尝试 partial（交付修复点），最后尝试把 text 当 JSON 解析。"""
+    for cand in (getattr(result, "structured_output", None),
+                 getattr(result, "output", None),
+                 getattr(result, "partial", None)):
+        if cand is not None:
+            return cand
+    text = getattr(result, "text", None)
+    if text:
+        try:
+            return json.loads(text)
+        except (ValueError, json.JSONDecodeError):
+            return None
+    return None
+
+
 def main() -> None:
     payload_path = sys.argv[1]
     with open(payload_path, encoding="utf-8") as f:
@@ -78,6 +153,7 @@ def main() -> None:
     from browser_use import Agent, Browser, ChatOpenAI
 
     t0 = time.monotonic()
+    result = None
     try:
         agent = Agent(
             task=payload["task_prompt"],
@@ -91,18 +167,39 @@ def main() -> None:
             output_model_schema=GeneratedCase,
         )
         result = agent.run_sync()
-        trace = _extract_trace(agent)
-        parsed = result.structured_output
-        if not isinstance(parsed, GeneratedCase):
+        parsed = _pick_structured(result)
+        if isinstance(parsed, GeneratedCase):
+            pass
+        elif isinstance(parsed, dict):
             parsed = GeneratedCase.model_validate(parsed)
+        elif isinstance(parsed, str):
+            parsed = GeneratedCase.model_validate_json(parsed)
+        else:
+            raise RuntimeError(
+                f"run 未交付结构化用例：status={getattr(result, 'status', '?')} "
+                f"success={getattr(result, 'success', '?')} "
+                f"error={getattr(result, 'error', None)}")
+        # 轨迹：1.0 从 messages 重建，0.x 走 agent.history
+        trace = (_extract_trace_v1(result) if getattr(result, "messages", None)
+                 else _extract_trace_0x(agent))
         out = {"ok": True, "data": json.loads(parsed.model_dump_json()),
                "steps_used": len(parsed.steps),
+               "run_status": getattr(result, "status", None),
+               "run_steps": getattr(result, "steps", None),
                "duration_s": int(time.monotonic() - t0)}
     except Exception as e:
-        out = {"ok": False, "error": f"{type(e).__name__}: {e}"[:1500],
+        detail = f"{type(e).__name__}: {e}"[:800]
+        if result is not None:
+            # 失败原因透出：run 状态/错误 + 末尾回答，平台记录页可见
+            tail = (getattr(result, "text", "") or "")[-300:]
+            detail = (f"run_status={getattr(result, 'status', '?')} "
+                      f"run_error={getattr(result, 'error', None) or '无'} | {detail} "
+                      f"| 末尾回答: {tail[-200:]}"[:1500])
+        out = {"ok": False, "error": detail,
+               "run_status": getattr(result, "status", None) if result else None,
                "duration_s": int(time.monotonic() - t0)}
-        # 失败也尽力回传已有轨迹：agent 可能已在局部变量中存在
-        trace = _extract_trace(agent) if "agent" in locals() else []
+        trace = (_extract_trace_v1(result) if result is not None and getattr(result, "messages", None)
+                 else _extract_trace_0x(agent) if "agent" in locals() else [])
     print("##AI_TRACE_JSON##" + json.dumps({"steps": trace}, ensure_ascii=False)[:200000])
     print("##AI_RESULT_JSON##" + json.dumps(out, ensure_ascii=False))
 
