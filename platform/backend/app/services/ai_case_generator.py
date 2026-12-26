@@ -60,6 +60,25 @@ def _locate_runner_script() -> Path:
     return Path(__file__).resolve().parents[2] / "scripts" / "browser_use_runner.py"
 
 
+def _find_chrome_binary() -> str | None:
+    """探索用 Chrome 二进制探测：环境变量 BROWSER_USE_CHROME → playwright 浏览器缓存。
+    服务器（无桌面 Chrome）的 browser-use 1.x 走裸 CDP，必须有可执行浏览器；
+    playwright 缓存里的 chromium（UI 引擎同款）即满足。找不到返回 None（交给 browser-use 自探测）。"""
+    env = os.getenv("BROWSER_USE_CHROME", "").strip()
+    if env:
+        return env
+    import glob
+    patterns = [
+        str(Path.home() / ".cache" / "ms-playwright" / "chromium-*" / "chrome-linux*" / "chrome"),
+        str(Path(os.getenv("LOCALAPPDATA", "")) / "ms-playwright" / "chromium-*" / "chrome-linux*" / "chrome"),
+    ]
+    for pat in patterns:
+        hits = sorted(glob.glob(pat))
+        if hits:
+            return hits[-1]  # 版本号最高的那个
+    return None
+
+
 # 后台执行 ====================================================================
 
 # 进行中的探索子进程（record_id → Popen）：取消任务时据此杀进程，防烧 token
@@ -125,7 +144,8 @@ def _run_generation(record_id: int) -> None:
             json.dump({"task_prompt": task_prompt,
                        "model_name": llm.model_name,
                        "base_url": llm.base_url,
-                       "headless": True}, f, ensure_ascii=False)
+                       "headless": True,
+                       "chrome_path": _find_chrome_binary()}, f, ensure_ascii=False)
 
         proc = subprocess.Popen(
             [str(bu_python), str(_locate_runner_script()), payload_path],

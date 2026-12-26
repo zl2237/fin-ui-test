@@ -84,7 +84,10 @@ def main() -> None:
             llm=ChatOpenAI(model=payload["model_name"],
                            base_url=payload["base_url"],
                            api_key=api_key),
-            browser=Browser("chromium", headless=bool(payload.get("headless", True))),
+            # 服务器无系统 Chrome：由平台侧探测 playwright 缓存里的 chromium 传入；
+            # 传 None 时 browser-use 自行探测（本地开发机有桌面 Chrome，走默认）
+            browser=Browser("chromium", headless=bool(payload.get("headless", True)),
+                            executable_path=payload.get("chrome_path") or None),
             output_model_schema=GeneratedCase,
         )
         result = agent.run_sync()
