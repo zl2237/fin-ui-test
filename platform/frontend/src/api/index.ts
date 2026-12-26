@@ -277,8 +277,18 @@ export interface AiGeneration {
   status: 'running' | 'success' | 'failed' | 'cancelled'
   task: string; case_name?: string | null
   result?: { case_name: string; description: string; scopes?: { scope: string; zh: string }[]; steps?: AiGenerationStep[]; dataset_fields?: Record<string, string> } | null
+  /** 探索轨迹：每步 {step, goal, actions, url, results:[{success,error,extracted}]}，成败都存 */
+  trace_json?: { steps?: AiTraceStep[] } | null
   error?: string | null; steps_used?: number | null; duration_s?: number | null
   case_id?: number | null; created_at?: string
+}
+export interface AiTraceStep {
+  step?: number | null
+  goal?: string | null
+  actions?: string[] | null
+  url?: string | null
+  results?: Array<{ success?: boolean; error?: string | null; extracted?: string | null }> | null
+  extract_error?: string
 }
 
 export interface AssertionRecord {

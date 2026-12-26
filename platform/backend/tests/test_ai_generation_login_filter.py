@@ -7,7 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import models, schemas
+from app import models
 from app.services.ai_case_generator import _map_to_platform_case
 from app.services.ai_case_schema import GeneratedCase, GeneratedScope, GeneratedStep
 
@@ -85,7 +85,7 @@ def test_login_goto_inside_business_scope_dropped(db):
     """业务域里混进的登录页 goto 被剔除，但该域其余步骤保留"""
     env = _env(db)
     rec = _record(env)
-    case = _map_to_platform_case(db, rec, _case_with_login())
+    _map_to_platform_case(db, rec, _case_with_login())
     db.commit()
 
     cfg = {c.node_id: c.ui_params for c in db.query(models.CaseNodeConfig).all()}

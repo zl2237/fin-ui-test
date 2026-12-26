@@ -1186,6 +1186,7 @@ class AiGenerationOut(ORMBase):
     task: str
     case_name: str | None = None
     result: dict | None = None
+    trace_json: dict | None = None  # 探索轨迹（每步目标/动作/结果/错误，成败都存）
     error: str | None = None
     steps_used: int | None = None
     duration_s: int | None = None

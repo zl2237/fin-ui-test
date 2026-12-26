@@ -97,6 +97,25 @@
           <el-button link size="small" @click="loadRecords">刷新</el-button>
         </div>
         <el-table :data="aiRecords" size="small" class="rec-table" empty-text="暂无生成记录">
+          <el-table-column type="expand">
+            <template #default="{ row }">
+              <div class="trace">
+                <template v-if="traceSteps(row).length">
+                  <div v-for="(s, i) in traceSteps(row)" :key="i"
+                       class="trace-step" :class="{ fail: !s.ok }">
+                    <span class="trace-no">{{ s.step ?? i + 1 }}</span>
+                    <span class="trace-ok" :class="s.ok ? 'ok' : 'bad'">{{ s.ok ? '✓' : '✗' }}</span>
+                    <span class="trace-goal">{{ s.goal || '（无目标描述）' }}</span>
+                    <span v-if="s.action" class="trace-act">{{ s.action }}</span>
+                    <EllipsisTip v-if="s.error" class="trace-err" :text="s.error" :max-lines="2" />
+                  </div>
+                </template>
+                <div v-else class="rec-hint">
+                  {{ row.status === 'running' ? '探索进行中，完成后可查看逐步轨迹' : '该记录无探索轨迹（早期任务或轨迹提取失败）' }}
+                </div>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column label="时间" width="88">
             <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </el-table-column>
@@ -296,6 +315,25 @@ function openCase(caseId: number) {
   router.push(`/cases/designer/${caseId}`)
 }
 
+/** 探索轨迹 → 展示行：每步（成功/失败、目标、动作、错误）；失败记录也能逐步回放定位 */
+function traceSteps(row: AiGeneration) {
+  const steps = row.trace_json?.steps ?? []
+  return steps.map((s, i) => {
+    const results = s.results ?? []
+    const ok = results.length > 0 && results.every((r) => r.success !== false)
+    const firstErr = results.find((r) => r.error)?.error ?? null
+    const acts = (s.actions ?? []).map((a) => {
+      try {
+        const obj = JSON.parse(a) as Record<string, unknown>
+        return Object.keys(obj)[0] ?? ''
+      } catch {
+        return a.slice(0, 30)
+      }
+    }).filter(Boolean).join(' + ')
+    return { step: s.step ?? i + 1, ok, goal: s.goal ?? '', action: acts, error: firstErr }
+  })
+}
+
 function onClosed() {
   if (pollTimer) { clearTimeout(pollTimer); pollTimer = null }
   if (recTimer) { clearInterval(recTimer); recTimer = null }
@@ -430,4 +468,22 @@ function statusText(s: string) {
 }
 .rec-hint { font-size: var(--fs-xs, 12px); color: var(--app-text-secondary, #909399); }
 .rec-table { max-height: 380px; }
+/* 探索轨迹展开区 */
+.trace { padding: 4px 8px; }
+.trace-step {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: var(--fs-xs, 12px);
+  line-height: 1.5;
+}
+.trace-step.fail .trace-goal { color: var(--app-danger, #f56c6c); }
+.trace-no { min-width: 26px; text-align: right; color: var(--app-text-secondary, #909399); font-variant-numeric: tabular-nums; }
+.trace-ok { font-weight: 600; }
+.trace-ok.ok { color: var(--app-success, #67c23a); }
+.trace-ok.bad { color: var(--app-danger, #f56c6c); }
+.trace-goal { flex: 1; color: var(--app-text); }
+.trace-act { color: var(--app-text-secondary, #909399); }
+.trace-err { max-width: 200px; color: var(--app-danger, #f56c6c); }
 </style>

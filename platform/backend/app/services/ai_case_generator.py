@@ -64,6 +64,21 @@ def cancel_generation(record_id: int) -> bool:
     return True
 
 
+def _parse_trace(stdout: str | None) -> dict | None:
+    """从子进程 stdout 解析 ##AI_TRACE_JSON## 行（探索轨迹，成功失败都可能存在）"""
+    if not stdout:
+        return None
+    for line in reversed(stdout.splitlines()):
+        if line.startswith("##AI_TRACE_JSON##"):
+            raw = line[len("##AI_TRACE_JSON##"):].strip()
+            try:
+                trace = json.loads(raw)
+                return trace if trace.get("steps") else None
+            except (ValueError, json.JSONDecodeError):
+                return None
+    return None
+
+
 def launch_generation(record_id: int) -> None:
     """发起后台生成（非阻塞）：线程内驱动子进程探索 + 平台侧落库"""
     threading.Thread(target=_run_generation, args=(record_id,), daemon=True,
@@ -108,12 +123,14 @@ def _run_generation(record_id: int) -> None:
             cwd=str(Path(bu_python).parent.parent),  # browser-use venv 根：其 .env（若有）生效
             env={**os.environ, "DEEPSEEK_API_KEY": llm.api_key})  # Key 走环境变量，不落盘
         _RUNNING_PROCS[record_id] = proc
+        stdout_text: str | None = None
         try:
             # 探索上限 30 分钟，防任务失控烧 token；超时杀进程让 wait 返回非零路径
             stdout, stderr = proc.communicate(timeout=1800)
+            stdout_text = stdout
         except subprocess.TimeoutExpired:
             proc.kill()
-            proc.communicate()
+            stdout_text = proc.communicate()[0]  # 被杀进程的部分 stdout 里可能带已有轨迹
             raise RuntimeError("探索超 30 分钟上限，已被平台强制终止（可优化提示词后重试）")
         finally:
             _RUNNING_PROCS.pop(record_id, None)
@@ -127,7 +144,7 @@ def _run_generation(record_id: int) -> None:
                 result_line = line[len("##AI_RESULT_JSON##"):].strip()
                 break
         if not result_line:
-            raise RuntimeError(f"探索子进程未返回结果 JSON：stdout 尾部 {proc.stdout[-300:]}")
+            raise RuntimeError(f"探索子进程未返回结果 JSON：stdout 尾部 {(stdout or '')[-300:]}")
         outcome = json.loads(result_line)
         if not outcome.get("ok"):
             raise RuntimeError(f"Agent 探索失败：{outcome.get('error')}")
@@ -139,6 +156,7 @@ def _run_generation(record_id: int) -> None:
         record.case_name = parsed.case_name
         record.case_id = case.id
         record.result = json.loads(parsed.model_dump_json())
+        record.trace_json = _parse_trace(stdout_text)
         record.steps_used = outcome.get("steps_used") or len(parsed.steps)
         record.duration_s = outcome.get("duration_s") or int(time.monotonic() - t0)
         db.commit()
@@ -148,10 +166,15 @@ def _run_generation(record_id: int) -> None:
             record = db.get(models.AiGenerationRecord, record_id)
             # 取消走 cancel 接口（先置 cancelled 再杀进程）；这里只为仍在 running 的失败收尾，
             # 防止 kill 后的「异常退出」把 cancelled 覆盖成 failed
-            if record is not None and record.status == "running":
-                record.status = "failed"
-                record.error = f"{e}"[:2000]
-                record.duration_s = int(time.monotonic() - t0)
+            if record is not None:
+                # 已有的探索轨迹（即使中途被杀）也存档，回答「失败在哪一步」
+                trace = _parse_trace(stdout_text if "stdout_text" in locals() else None)
+                if trace:
+                    record.trace_json = trace
+                if record.status == "running":
+                    record.status = "failed"
+                    record.error = f"{e}"[:2000]
+                    record.duration_s = int(time.monotonic() - t0)
                 db.commit()
         except Exception:
             traceback.print_exc()

@@ -748,6 +748,9 @@ class AiGenerationRecord(Base):
     error: Mapped[str | None] = mapped_column(Text, comment="失败原因（失败时记录）")
     steps_used: Mapped[int | None] = mapped_column(Integer, comment="Agent 实际执行步数（成本溯源）")
     duration_s: Mapped[int | None] = mapped_column(Integer, comment="总耗时秒数（成本溯源）")
+    # 探索轨迹：每步{step, goal, actions, url, results[{success,error,extracted}]}。
+    # 成败都存——失败时据此回答「失败在哪一步」（对齐执行记录的逐步留痕体验）
+    trace_json: Mapped[Any] = mapped_column(JSON, nullable=True, comment="探索轨迹（逐步目标/动作/结果/错误）")
     case_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("test_cases.id"), nullable=True,
                       comment="生成的草稿用例ID（转正后保留，溯源用）")
     created_at: Mapped[datetime | None] = mapped_column(DateTime, default=datetime.now, comment="创建时间")
