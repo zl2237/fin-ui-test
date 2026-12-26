@@ -36,6 +36,8 @@ def _extract_trace_v1(result) -> list:
     try:
         for msg in getattr(result, "messages", None) or []:
             kind = type(msg).__name__
+            if kind == "ModelResponse":
+                cur = None  # 每条模型响应新起一步
             for p in getattr(msg, "parts", None) or []:
                 cls = type(p).__name__
                 if kind == "ModelResponse":
