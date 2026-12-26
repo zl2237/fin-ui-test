@@ -168,7 +168,7 @@ def main() -> None:
                             executable_path=payload.get("chrome_path") or None),
             output_model_schema=GeneratedCase,
         )
-        result = agent.run_sync()
+        result = agent.run_sync(max_steps=250)  # 默认 100 步不够复杂站点筛选交互，250 给足余量
         parsed = _pick_structured(result)
         if isinstance(parsed, GeneratedCase):
             pass
