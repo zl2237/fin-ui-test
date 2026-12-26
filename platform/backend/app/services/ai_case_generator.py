@@ -259,11 +259,23 @@ def _build_steps(elem_map: dict[tuple[str, str], int],
     return out
 
 
+# 登录由平台执行时自动完成（环境注入会话/自动登录），生成的用例不含登录节点。
+# 提示词已要求 AI 不输出登录步骤，这里再兜底过滤（AI 不完全听话时保底）
+_LOGIN_SCOPES = {"login", "signin", "sign_in", "login_page", "登录"}
+
+
+def _is_login_scope(scope: str) -> bool:
+    return (scope or "").strip().lower() in _LOGIN_SCOPES
+
+
 def _map_to_platform_case(db, record: models.AiGenerationRecord,
                           parsed: GeneratedCase) -> models.TestCase:
     """结构化输出 → 平台资产：草稿用例 + 节点配置 + 元素库 + 数据集（调用方提交事务）"""
     project_id = record.project_id
     user_id = record.created_by
+    # 登录域步骤整块剔除（含元素，避免登录页元素入元素库）；必须在元素 upsert 之前
+    parsed.steps = [st for st in parsed.steps if not _is_login_scope(st.page_scope)]
+    parsed.scopes = [s for s in parsed.scopes if not _is_login_scope(s.scope)]
     elem_map = _upsert_elements_and_scopes(db, project_id, user_id, parsed)
 
     # 步骤按页面域分组 → 一域一节点（画布节点即页面域契约）
@@ -279,9 +291,16 @@ def _map_to_platform_case(db, record: models.AiGenerationRecord,
     scope_zh = {s.scope: s.zh for s in parsed.scopes}
 
     nodes, edges, node_configs = [], [], []
-    for i, scope in enumerate(node_order):
-        node_id = f"node_{i + 1}"
+    i = 0
+    for scope in node_order:
         ui_steps = [all_ui_steps[j] for j in steps_idx_by_scope[scope]]
+        # 登录页的 goto 混进业务域时也丢弃（已自动登录，goto 登录页会被系统重定向）
+        ui_steps = [s for s in ui_steps if not (s.get("action") == "goto"
+                    and "/login" in (s.get("url") or "").lower())]
+        if not ui_steps:
+            continue  # 整节点步骤都被剔除（如仅剩登录动作）则不出节点
+        i += 1
+        node_id = f"node_{i}"
         first = ui_steps[0] if ui_steps else None
         if first and first.get("action") != "goto":
             ui_steps.insert(0, {"action": "goto",
@@ -300,8 +319,8 @@ def _map_to_platform_case(db, record: models.AiGenerationRecord,
             "ui_params": {"scope": scope, "steps": ui_steps},
             "pre_process": [], "post_extract": [], "assertions": [], "wait_after_ms": 0,
         })
-        if i > 0:
-            edges.append({"id": f"edge_{i}", "source": f"node_{i}", "target": node_id})
+        if i > 1:
+            edges.append({"id": f"edge_{i}", "source": f"node_{i - 1}", "target": node_id})
 
     case = models.TestCase(
         project_id=project_id,
