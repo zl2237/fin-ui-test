@@ -38,11 +38,22 @@ _REPO_ROOT = Path(__file__).resolve().parents[5]  # .../platform/backend/app/ser
 
 
 def _runner_python() -> Path:
+    """探索子进程解释器，按序探测：环境变量 BROWSER_USE_PYTHON →
+    仓库同级 browser-use 项目 venv（本地开发）→ /opt/browser-use/.venv（服务器标准安装位）。
+    Windows venv 布局为 Scripts/，posix 为 bin/。"""
     env = os.getenv("BROWSER_USE_PYTHON", "").strip()
     if env:
         return Path(env)
-    candidate = _REPO_ROOT / "browser-use" / ".venv" / "Scripts" / ("python.exe" if os.name == "nt" else "python")
-    return candidate
+    bindir = "Scripts" if os.name == "nt" else "bin"
+    exe = "python.exe" if os.name == "nt" else "python"
+    candidates = [
+        _REPO_ROOT / "browser-use" / ".venv" / bindir / exe,
+        Path("/opt/browser-use/.venv") / bindir / exe,
+    ]
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[0]
 
 
 def _locate_runner_script() -> Path:
