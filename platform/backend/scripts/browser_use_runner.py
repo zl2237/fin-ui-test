@@ -27,6 +27,19 @@ def _new_step() -> dict:
     return {"goal": "", "actions": [], "results": []}
 
 
+def _code_brief(args_s: str) -> str:
+    """从 REPL python 代码取一句人话摘要当 goal（1.0 模式响应常无文字思考）"""
+    try:
+        code = json.loads(args_s).get("code", "")
+    except (ValueError, json.JSONDecodeError, AttributeError):
+        code = args_s
+    for line in (code or "").splitlines():
+        line = line.strip()
+        if line and not line.startswith(("#", "import", "from", "time.sleep")):
+            return line[:160]
+    return ""
+
+
 def _extract_trace_v1(result) -> list:
     """browser-use 1.0：从 run() 返回的 AgentHistoryList.messages（pydantic-ai）重建轨迹。
     每个 ModelResponse 记为一步：TextPart→goal、ToolCallPart→actions；
@@ -41,6 +54,13 @@ def _extract_trace_v1(result) -> list:
             for p in getattr(msg, "parts", None) or []:
                 cls = type(p).__name__
                 if kind == "ModelResponse":
+                    if cls == "ThinkingPart" and cur is None:
+                        # 思维链兜底：1.0 模式响应常无 TextPart，思维链可当目标描述
+                        th = str(getattr(p, "content", "") or "").strip()
+                        if th:
+                            cur = _new_step()
+                            steps.append(cur)
+                            cur["goal"] = th[:300]
                     if cls == "TextPart":
                         if cur is None:
                             cur = _new_step()
@@ -76,6 +96,13 @@ def _extract_trace_v1(result) -> list:
                         })
     except Exception as e:  # 轨迹提取失败不影响结果回传
         steps.append({"extract_error": f"{type(e).__name__}: {e}"})
+    # goal 兜底：无文字/思维链的步，用首条动作代码摘要，前端不再全是「（无目标描述）」
+    for s in steps:
+        if not s.get("goal") and s.get("actions"):
+            try:
+                s["goal"] = _code_brief(json.loads(s["actions"][0]).popitem()[1])
+            except (ValueError, json.JSONDecodeError, AttributeError):
+                s["goal"] = s["actions"][0][:160]
     for i, s in enumerate(steps):
         s["step"] = i + 1
     return steps
