@@ -14,6 +14,52 @@ from pydantic import BaseModel, Field
 ALLOWED_ACTIONS = ("goto", "click", "fill", "select_option", "check", "press",
                    "wait", "screenshot")
 
+# ============ 登录策略（按环境是否注入登录态二选一，平台侧 format 时拼进模板） ============
+# 注入版（默认目标态）：探索浏览器与运行时会话同源（EnvTokenCache / API 登录），
+# AI 省掉登录环节的步骤开销，且记录的页面状态与转正后的执行环境一致；
+# 被重定向到登录页 = 注入失效，如实报失败而不是自行登录（自行登录的会话与运行时不同源，
+# 录出的定位/页面状态在执行时会漂移——用例 308 教训）
+LOGIN_POLICY_INJECTED = """入口地址：{base_url}。
+**系统已为你的浏览器注入环境登录态**：打开入口地址即处于已登录状态，全程**禁止任何登录动作**——
+不要 goto 登录页、不要填写用户名/密码、不要点击登录/登出按钮。
+若页面被重定向到登录页，说明登录态注入失效：**如实判定本次探索失败**（说明「登录态失效」），
+不要尝试自行登录。仅当任务本身就是测试登录功能时才允许包含登录步骤。"""
+
+# 回退版（环境未配 inject_token_cookie / 登录态获取失败）：保留旧行为
+LOGIN_POLICY_FALLBACK = """入口地址：{base_url}（如需登录，任务描述中可能给出账号密码；未给出时可尝试常见测试凭据或跳过需要登录的环节）
+**登录由平台在执行时自动完成**（环境配置会注入会话/自动登录），所以输出的用例从「已登录」状态开始：
+探索时你可以先自行登录进入系统，但**记录步骤时不要包含任何登录动作**——不要 goto 登录页、
+不要填用户名/密码等登录表单。仅当任务本身就是在测试登录功能时才允许包含登录步骤。"""
+
+PROMPT_TEMPLATE = """你是资深 UI 自动化测试工程师。请操控浏览器完成下面的测试任务，探索真实页面后，输出一份**可机器复放的结构化测试脚本**。
+
+# 测试任务
+{task}
+
+# 被测系统
+{login_policy}
+
+# 输出要求（严格遵守）
+1. steps 是一份**线性、可复放**的完整脚本，不是探索记录。读者是"不懂页面的执行器"。
+2. action 仅允许：goto / click / fill / select_option / check / press / wait / screenshot。
+3. 第一步必须是 goto；最后一步必须是 screenshot（作为结果证据）。
+4. 每个交互步骤（click/fill/select_option/check）必须给出：page_scope（页面域英文标识）、
+   element_key（snake_case 英文键）、element_desc（中文说明）、至少 1 个定位候选
+   （css / xpath / text / placeholder，从你实际操作时的真实 DOM 取），**能取到时给 2~3 个
+   不同类型的候选**（执行器按序回退重试，多候选能显著降低复放失败率）。
+5. 定位候选必须稳定：优先 placeholder / text / aria-label / data-testid / name 等**带业务
+   语义**的定位；**禁止** :nth-of-type(:nth-child)、链式兄弟组合器（~ / +）、深层纯结构
+   路径（如 div>div>div>span）这类脆弱 CSS——页面结构稍有变化即失效（已造成过线上复放失败）。
+   不得不写 css/xpath 时，锚点必须是可见文本、placeholder 或业务属性。
+6. 输入内容属于测试数据（用户名/密码/检索词/表单字段）的 fill 步骤：必须填 data_field
+   （snake_case 字段名），真实示例值放 dataset_fields，step 的 value 留空；
+   固定流程值（如点"提交"按钮）不需要 data_field。
+7. goto 步骤给完整 URL；wait 用于页面加载等待（value=毫秒数）；select_option 给 values 列表。
+8. page_scope 按业务页面划分（如 login / dashboard / order_list），并在 scopes 里给中文名。
+9. 所有 description/说明用中文；case_name 以「{case_name_hint}」开头命名。
+10. 不要虚构你没有在页面上真实操作过的元素；定位候选必须是你在页面上验证可用的。
+11. 默认剔除登录步骤（见上「被测系统」说明）：第一个记录的步骤应该是登录成功后进入业务页面的动作。"""
+
 
 class GeneratedStep(BaseModel):
     description: str = Field(description="步骤中文说明，如：在用户名输入框填入 admin")
@@ -46,33 +92,3 @@ class GeneratedCase(BaseModel):
     steps: list[GeneratedStep] = Field(description="线性步骤序列（可复放的完整脚本，含 goto 开头与结尾 screenshot）")
     dataset_fields: dict[str, str] = Field(default_factory=dict,
                                            description="数据驱动字段：{字段名: 示例值}；无测试数据时为空对象")
-
-
-from typing import Literal  # noqa: F401  兼容旧引用
-
-PROMPT_TEMPLATE = """你是资深 UI 自动化测试工程师。请操控浏览器完成下面的测试任务，探索真实页面后，输出一份**可机器复放的结构化测试脚本**。
-
-# 测试任务
-{task}
-
-# 被测系统
-入口地址：{base_url}（如需登录，任务描述中可能给出账号密码；未给出时可尝试常见测试凭据或跳过需要登录的环节）
-**登录由平台在执行时自动完成**（环境配置会注入会话/自动登录），所以输出的用例从「已登录」状态开始：
-探索时你可以先自行登录进入系统，但**记录步骤时不要包含任何登录动作**——不要 goto 登录页、
-不要填用户名/密码等登录表单。仅当任务本身就是在测试登录功能时才允许包含登录步骤。
-
-# 输出要求（严格遵守）
-1. steps 是一份**线性、可复放**的完整脚本，不是探索记录。读者是"不懂页面的执行器"。
-2. action 仅允许：goto / click / fill / select_option / check / press / wait / screenshot。
-3. 第一步必须是 goto；最后一步必须是 screenshot（作为结果证据）。
-4. 每个交互步骤（click/fill/select_option/check）必须给出：page_scope（页面域英文标识）、
-   element_key（snake_case 英文键）、element_desc（中文说明）、至少一个定位候选
-   （css / xpath / text / placeholder，从你实际操作时的真实 DOM 取）。
-5. 输入内容属于测试数据（用户名/密码/检索词/表单字段）的 fill 步骤：必须填 data_field
-   （snake_case 字段名），真实示例值放 dataset_fields，step 的 value 留空；
-   固定流程值（如点"提交"按钮）不需要 data_field。
-6. goto 步骤给完整 URL；wait 用于页面加载等待（value=毫秒数）；select_option 给 values 列表。
-7. page_scope 按业务页面划分（如 login / dashboard / order_list），并在 scopes 里给中文名。
-8. 所有 description/说明用中文；case_name 以「{case_name_hint}」开头命名。
-9. 不要虚构你没有在页面上真实操作过的元素；定位候选必须是你在页面上验证可用的。
-10. 默认剔除登录步骤（见上「被测系统」说明）：第一个记录的步骤应该是登录成功后进入业务页面的动作。"""

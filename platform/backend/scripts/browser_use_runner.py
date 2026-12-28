@@ -1,7 +1,11 @@
 """AI 用例生成·探索子进程：在 browser-use 独立 venv 中运行（平台 venv 不装 browser-use）。
 
 用法：python browser_use_runner.py <payload_json_path>
-payload: {task_prompt, model_name, base_url, api_key, headless}
+payload: {task_prompt, model_name, base_url, api_key, headless, chrome_path, inject_cookie}
+    inject_cookie = {"name", "value", "url"}（可空）：环境登录态——runner 预启动
+    chrome（--remote-debugging-port=0）→ 裸 CDP Storage.setCookies 注入 →
+    Browser(cdp_url=...) 接管，AI 以已登录状态探索（browser-use 1.0 移除了
+    storage_state，只能走 CDP 预注入；browser-use 1.0.12 实测 Browser(cdp_url=) 可用）
 输出（stdout 最后两行，带标记前缀）：
     ##AI_TRACE_JSON##{"steps": [...]}   探索轨迹（每步目标/动作/结果/错误，失败时可回放定位）
     ##AI_RESULT_JSON##{"ok": true, "data": {...GeneratedCase...}, "steps_used": N, "duration_s": S}
@@ -12,8 +16,10 @@ browser-use 版本兼容（2026-12-26）：服务器 1.0.x 的 run() 返回 Agen
 无按步 history，轨迹从 messages（pydantic-ai）重建；0.x 走 agent.history 旧路径。
 """
 import json
+import subprocess
 import sys
 import time
+import tempfile
 from pathlib import Path
 
 # 共享契约模块（纯 pydantic，零重依赖）从平台后端目录引入
@@ -167,6 +173,70 @@ def _pick_structured(result):
     return None
 
 
+def _cdp_set_cookies(port: int, cookies: list[dict]) -> bool:
+    """浏览器级 CDP Storage.setCookies（browser ws 端点，无需页面会话；websockets 15 API）"""
+    import asyncio
+
+    try:
+        import websockets
+    except ImportError:
+        return False
+
+    async def _run() -> bool:
+        async with websockets.connect(f"ws://127.0.0.1:{port}/devtools/browser") as ws:
+            await ws.send(json.dumps({"id": 1, "method": "Storage.setCookies",
+                                      "params": {"cookies": cookies}}))
+            while True:
+                resp = json.loads(await ws.recv())
+                if resp.get("id") == 1:
+                    return "error" not in resp
+
+    try:
+        return asyncio.run(asyncio.wait_for(_run(), timeout=10))
+    except Exception:
+        return False
+
+
+def _launch_logged_in_browser(payload: dict) -> "tuple[subprocess.Popen, str] | None":
+    """预启动登录态浏览器：失败一律返回 None（探索回退自行登录，不阻塞任务）。
+
+    chrome --remote-debugging-port=0 会把实际端口写进 user-data-dir/DevToolsActivePort
+    （首行端口、次行 ws path），读文件拿端口避免固定端口冲突。"""
+    inj = payload.get("inject_cookie") or {}
+    chrome = payload.get("chrome_path")
+    if not (inj.get("name") and inj.get("value")) or not chrome:
+        return None
+    udir = tempfile.mkdtemp(prefix="aigen_chrome_")
+    args = [chrome, "--headless=new", f"--user-data-dir={udir}",
+            "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+            "--disable-dev-shm-usage", "about:blank"]
+    if sys.platform.startswith("linux"):
+        args.insert(1, "--no-sandbox")  # 服务器 root 跑 chrome 必加
+    try:
+        proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    port_file = Path(udir) / "DevToolsActivePort"
+    for _ in range(50):  # ≤10s 等调试端口就绪
+        if proc.poll() is not None:
+            return None
+        if port_file.exists():
+            try:
+                port = int(port_file.read_text().splitlines()[0].strip())
+            except (OSError, ValueError, IndexError):
+                break
+            cookie = {"name": inj["name"], "value": inj["value"], "url": inj.get("url")}
+            if _cdp_set_cookies(port, [cookie]):
+                return proc, f"http://127.0.0.1:{port}"
+            break  # 注入失败：杀掉自启浏览器，走默认自行登录路径
+        time.sleep(0.2)
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    return None
+
+
 def main() -> None:
     payload_path = sys.argv[1]
     with open(payload_path, encoding="utf-8") as f:
@@ -183,7 +253,18 @@ def main() -> None:
 
     t0 = time.monotonic()
     result = None
+    agent = None
+    chrome_proc = None
+    # 登录态注入：预启动浏览器失败/未配置 → None（Agent 自行开浏览器、AI 自行登录）
     try:
+        chrome_proc, cdp_url = _launch_logged_in_browser(payload) or (None, None)
+    except Exception as e:  # noqa: BLE001 注入链路任何异常都不阻塞探索
+        print(f"[inject] 登录态预注入失败（回退自行登录）: {type(e).__name__}: {e}")
+        chrome_proc, cdp_url = None, None
+    try:
+        browser = (Browser(cdp_url=cdp_url) if cdp_url
+                   else Browser("chromium", headless=bool(payload.get("headless", True)),
+                                executable_path=payload.get("chrome_path") or None))
         agent = Agent(
             task=payload["task_prompt"],
             llm=ChatOpenAI(model=payload["model_name"],
@@ -191,8 +272,7 @@ def main() -> None:
                            api_key=api_key),
             # 服务器无系统 Chrome：由平台侧探测 playwright 缓存里的 chromium 传入；
             # 传 None 时 browser-use 自行探测（本地开发机有桌面 Chrome，走默认）
-            browser=Browser("chromium", headless=bool(payload.get("headless", True)),
-                            executable_path=payload.get("chrome_path") or None),
+            browser=browser,
             output_model_schema=GeneratedCase,
         )
         result = agent.run_sync(max_steps=250)  # 默认 100 步不够复杂站点筛选交互，250 给足余量
@@ -228,9 +308,14 @@ def main() -> None:
                "run_status": getattr(result, "status", None) if result else None,
                "duration_s": int(time.monotonic() - t0)}
         trace = (_extract_trace_v1(result) if result is not None and getattr(result, "messages", None)
-                 else _extract_trace_0x(agent) if "agent" in locals() else [])
+                 else _extract_trace_0x(agent) if agent is not None else [])
     print("##AI_TRACE_JSON##" + json.dumps({"steps": trace}, ensure_ascii=False)[:200000])
     print("##AI_RESULT_JSON##" + json.dumps(out, ensure_ascii=False))
+    if chrome_proc is not None:  # 收尾自启的登录态浏览器（含调试端口进程树）
+        try:
+            chrome_proc.kill()
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

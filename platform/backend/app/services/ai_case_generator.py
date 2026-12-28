@@ -30,7 +30,8 @@ from pathlib import Path
 
 from .. import models
 from ..database import SessionLocal
-from .ai_case_schema import PROMPT_TEMPLATE, GeneratedCase  # noqa: F401  GeneratedCase 供类型引用
+from .ai_case_schema import (LOGIN_POLICY_FALLBACK, LOGIN_POLICY_INJECTED,
+                             PROMPT_TEMPLATE, GeneratedCase)  # noqa: F401  GeneratedCase 供类型引用
 
 # 探索子进程解释器：优先环境变量 BROWSER_USE_PYTHON，缺省取仓库同级
 # browser-use 项目 venv（d:/CODE/PyCharm/pythonProject/browser-use/.venv）
@@ -115,6 +116,29 @@ def launch_generation(record_id: int) -> None:
                      name=f"ai-gen-{record_id}").start()
 
 
+def _resolve_inject_cookie(env, base_url: str) -> dict | None:
+    """取环境登录态（与 UI 运行时同源：EnvTokenCache → 空缓存 API shared 登录兜底），
+    供探索浏览器注入——AI 不再自己摸索登录（省步骤），且探索时的会话/页面状态与
+    转正后的执行环境一致（两者不同源会录出漂移的定位，用例 308 复放失败教训）。
+    环境未配 inject_token_cookie 或登录失败返回 None（探索回退自行登录）。"""
+    cfg = (getattr(env, "browser_config", None) or {}) if env else {}
+    cookie_name = cfg.get("inject_token_cookie") if isinstance(cfg, dict) else None
+    if not cookie_name or not base_url:
+        return None
+    try:
+        from .runtime_service import build_http_client
+        from .runtime_service import login as api_login
+        from .token_cache import EnvTokenCache
+        token = EnvTokenCache.get(env.id)
+        if not token:
+            api_login(build_http_client(env), env)
+            token = EnvTokenCache.get(env.id)
+        return {"name": cookie_name, "value": token, "url": base_url} if token else None
+    except Exception as e:  # noqa: BLE001 登录态不可用降级为自行登录探索
+        print(f"[AI生成] 环境登录态获取失败（探索将自行登录）: {type(e).__name__}: {e}")
+        return None
+
+
 def _run_generation(record_id: int) -> None:
     db = SessionLocal()
     t0 = time.monotonic()
@@ -136,8 +160,12 @@ def _run_generation(record_id: int) -> None:
                 f"browser-use 探索解释器不存在：{bu_python}。"
                 "请配置环境变量 BROWSER_USE_PYTHON 指向安装了 browser-use 的 python 解释器")
 
+        # 登录态注入（与运行时会话同源）+ 对应的提示词登录策略段
+        inject_cookie = _resolve_inject_cookie(env, base_url)
+        login_policy = (LOGIN_POLICY_INJECTED if inject_cookie else LOGIN_POLICY_FALLBACK).format(
+            base_url=base_url)
         task_prompt = PROMPT_TEMPLATE.format(
-            task=record.task, base_url=base_url,
+            task=record.task, login_policy=login_policy,
             case_name_hint=record.case_name or "AI生成")
         fd, payload_path = tempfile.mkstemp(suffix=".json", prefix="ai_gen_")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -145,6 +173,7 @@ def _run_generation(record_id: int) -> None:
                        "model_name": llm.model_name,
                        "base_url": llm.base_url,
                        "headless": True,
+                       "inject_cookie": inject_cookie,
                        "chrome_path": _find_chrome_binary()}, f, ensure_ascii=False)
 
         proc = subprocess.Popen(
