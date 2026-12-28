@@ -96,7 +96,9 @@
           </span>
           <el-button link size="small" @click="loadRecords">刷新</el-button>
         </div>
-        <el-table :data="aiRecords" size="small" class="rec-table" empty-text="暂无生成记录">
+        <!-- max-height 必须走 prop：CSS max-height 会截断 el-table 且内部滚动区不重算，
+             展开行内容超出可视高度后永远滚不到（见 trace 滚动兜底） -->
+        <el-table :data="aiRecords" size="small" class="rec-table" max-height="380" empty-text="暂无生成记录">
           <el-table-column type="expand">
             <template #default="{ row }">
               <div class="trace">
@@ -484,9 +486,8 @@ function statusText(s: string) {
   color: var(--app-warning, #e6a23c);
 }
 .rec-hint { font-size: var(--fs-xs, 12px); color: var(--app-text-secondary, #909399); }
-.rec-table { max-height: 380px; }
-/* 探索轨迹展开区 */
-.trace { padding: 4px 8px; }
+/* 探索轨迹展开区：超高内容内部滚动兜底（主滚动在表格 body，双保险防长轨迹撑破弹窗） */
+.trace { padding: 4px 8px; max-height: 320px; overflow-y: auto; }
 .trace-step {
   display: flex;
   align-items: baseline;
