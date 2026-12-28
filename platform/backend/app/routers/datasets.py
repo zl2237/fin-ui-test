@@ -6,14 +6,18 @@
 - 行维护：整体替换（前端编辑完一次保存，重编行号 1..n）
 - 删除：被用例绑定时拒绝（先解绑）
 """
-from fastapi import APIRouter, Depends, HTTPException
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from .. import crud, models, schemas
 from ..auth import get_current_user
+from ..crud.executions import ensure_case_not_running
 from ..database import get_db
-from ..services import dataset_service as svc
+from ..services import dataset_excel, dataset_service as svc
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
 
@@ -118,3 +122,55 @@ def replace_rows(dataset_id: int, data: DataSetRowsReplaceIn,
         raise HTTPException(400, str(e))
     crud.log_operation(db, user, "update", "dataset", ds.id, f"{ds.name} 行数据")
     return _fill_out(db, ds)
+
+
+# ============ Excel 导出 / 导入（平铺字段多套录入，与 API 平台同款交互） ============
+
+_XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.post("/{dataset_id}/export-excel")
+def export_excel(dataset_id: int, data: schemas.DataSetExcelExportIn | None = None,
+                 db: Session = Depends(get_db), user: models.User = Depends(get_current_user)):
+    """导出数据集 Excel：每个 sheet 行一个 worksheet（字段 | 值 | 说明），可自选导出字段
+    （body 传 selected = {"sheet名": [字段]}；缺省导出全部平铺字段）。
+    往右加「数据2」列即可多套录入，导入时每个数据列生成一个数据集。"""
+    ds = _owned_dataset(db, dataset_id)
+    try:
+        content = dataset_excel.export_dataset_excel(db, ds, selected=data.selected if data else None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    crud.log_operation(db, user, "export", "dataset", ds.id, f"{ds.name} Excel")
+    # Content-Disposition 头只能 latin-1：中文名走 RFC 5987 的 filename*，回退名用固定 ASCII
+    return Response(
+        content=content,
+        media_type=_XLSX_MEDIA,
+        headers={"Content-Disposition":
+                 f'attachment; filename="dataset.xlsx"; '
+                 f"filename*=UTF-8''{quote(ds.name)}.xlsx"},
+    )
+
+
+@router.post("/import-excel", response_model=schemas.DataSetOut)
+async def import_excel(case_id: int, file: UploadFile,
+                       db: Session = Depends(get_db), user: models.User = Depends(get_current_user)):
+    """Excel 多套数据导入：每个数据列（值 / 数据2…）生成一个数据集（文件名-1/2/…），
+    以第一个绑定数据集为底版（同名 sheet 的值合并覆盖），创建后自动绑定。"""
+    case = crud.get_testcase(db, case_id)
+    if not case:
+        raise HTTPException(404, f"用例不存在: {case_id}")
+    try:
+        ensure_case_not_running(db, case_id, "导入数据集")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    content = await file.read()
+    try:
+        dataset_excel.check_import_size(content)
+        objs = dataset_excel.import_datasets_excel(db, case, file.filename, content, user.id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    crud.log_operation(db, user, "import", "dataset", None,
+                       f"{file.filename} → {len(objs)} 个数据集（用例 {case.name}）")
+    ds = objs[0]
+    crud.fill_audit_names(db, ds)
+    return schemas.DataSetOut.model_validate(ds)

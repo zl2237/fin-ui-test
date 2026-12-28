@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from .. import crud, models
 from . import dataset_service
+from .dataset_excel import check_import_size, plan_excel_expansions
 from .execution_launcher import build_launch_plan, commit_launch, validate_concurrency_for_cases
 
 # 与 executions 路由的批量执行同上限（routers/executions.py MAX_RUN_COUNT）
@@ -42,38 +43,59 @@ def validate_plan_items(db: Session, items: list) -> None:
             raise ValueError(f"第 {i} 个成员「{case.name}」执行次数须在 1~{MAX_RUN_COUNT} 之间")
 
 
-def _validate_item_launchable(db: Session, item: models.ExecutionPlanItem, case) -> None:
-    """执行预检（无副作用）：环境绑定 + 数据集展开试算，口径与真实执行 100% 一致。"""
+def _ensure_item_env(db: Session, case) -> None:
+    """成员环境绑定预检（无副作用；数据集展开校验见 _validate_item_launchable）。"""
     if not case.env_id:
         raise ValueError(f"成员「{case.name}」未绑定执行环境，请先在用例列表的「执行环境」列选择")
     if not crud.get_environment(db, case.env_id):
         raise ValueError(f"成员「{case.name}」绑定的环境已不存在（id={case.env_id}），请重新绑定")
+
+
+def _validate_item_launchable(db: Session, item: models.ExecutionPlanItem, case) -> None:
+    """执行预检（无副作用）：环境绑定 + 数据集展开试算，口径与真实执行 100% 一致。"""
+    _ensure_item_env(db, case)
     dataset_service.plan_case_expansion(db, case, dataset_ids=item.dataset_ids)
 
 
 def run_plan(db: Session, plan: models.ExecutionPlan, user_id: int, *,
-             trigger_type: str = "plan") -> list[models.ExecutionRecord]:
+             trigger_type: str = "plan",
+             excel_filename: str | None = None, excel_content: bytes | None = None) -> list[models.ExecutionRecord]:
     """执行方案：预检 → 建记录 → 并行提交。
 
     trigger_type：'plan'（一键）/ 'plan_schedule'（方案定时）。
-    任何成员不可执行抛 ValueError（调用方转 400 或定时跳过本轮），零记录产生。
+    excel_content 非空 = 现场 Excel 执行：worksheet 按成员用例名匹配，匹配到的成员
+    每套数据（每个数据列）展开一条记录（run_count 不叠加），未匹配的成员按原配置照常执行。
+    任何成员不可执行、Excel 无匹配：抛 ValueError（调用方转 400 或定时跳过本轮），零记录产生。
     返回本次产生的全部执行记录（含各成员 数据集×sheet×run_count 展开）。
     """
     items = sorted(plan.items, key=lambda x: x.sort_order)
     if not items:
         raise ValueError("方案未配置成员，请先在方案编辑中添加用例")
 
+    # 现场 Excel：解析并按用例名匹配成员（无任何匹配 → 报错，零记录产生）
+    expansions: dict[int, list[dict]] = {}
+    if excel_content:
+        check_import_size(excel_content)
+        expansions = plan_excel_expansions(db, plan, excel_filename, excel_content)
+        if not expansions:
+            raise ValueError("Excel 内容与方案成员用例均不匹配"
+                             "（worksheet 名须为成员用例名，请用数据集页导出的文件填写）")
+
     # 阶段 1：全量预检（只读）——任何失败在产生记录前抛出
     for item in items:
         case = crud.get_testcase(db, item.case_id)
         if not case:
             raise ValueError(f"成员用例已不存在（id={item.case_id}），请移除后重试")
-        _validate_item_launchable(db, item, case)
+        if case.id in expansions:
+            # 现场 Excel 成员：环境校验保留，数据集展开换成 Excel 自备条目（每套一条）
+            _ensure_item_env(db, case)
+        else:
+            _validate_item_launchable(db, item, case)
     # 并发上限按成员类型收敛（含 UI 用例 ≤ 浏览器槽位；定时触发同样经此兜底）
     validate_concurrency_for_cases(db, plan.concurrency or 1,
                                    [i.case_id for i in items])
 
-    # 阶段 2：逐成员发射（成员级数据集多选 + 次数）
+    # 阶段 2：逐成员发射（成员级数据集多选 + 次数；Excel 成员展开条目覆盖）
     plans = []
     for item in items:
         case = crud.get_testcase(db, item.case_id)
@@ -82,7 +104,8 @@ def run_plan(db: Session, plan: models.ExecutionPlan, user_id: int, *,
             trigger_type=trigger_type,
             dataset_ids=item.dataset_ids,
             run_count=item.run_count,
-            plan_id=plan.id)))
+            plan_id=plan.id,
+            explicit_items=expansions.get(case.id))))
 
     commit_launch([p for _, p in plans], concurrency=plan.concurrency)
 

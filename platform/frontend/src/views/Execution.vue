@@ -71,6 +71,11 @@
         <el-button type="primary" @click="onQuery">查询</el-button>
         <el-button @click="resetFilter">重置</el-button>
         <span class="filter-count">共 {{ total }} 条</span>
+        <el-tooltip content="勾选执行记录后，批量导出一个 xlsx（汇总 + 每条明细，要素可自选；一次最多 50 条）" placement="top">
+          <el-button :disabled="!selectedIds.length" :loading="batchExportLoading" @click="batchExportVisible = true">
+            批量导出{{ selectedIds.length ? `（${selectedIds.length}）` : '' }}
+          </el-button>
+        </el-tooltip>
         <el-button v-if="store.user?.role === 'admin' || isProjectOwner" type="warning" plain @click="openCleanup">清理旧记录</el-button>
       </div>
     </div>
@@ -83,12 +88,13 @@
       </div>
       <el-skeleton v-else-if="loading" :rows="6" animated class="skeleton-wrap" />
       <!-- sortable="custom"：排序事件下推服务端，翻页/排序都是整页口径 -->
-      <el-table v-else :data="list" stripe size="small" row-key="id" @sort-change="onSortChange">
+      <el-table v-else :data="list" stripe size="small" row-key="id" @sort-change="onSortChange" @selection-change="onSelectionChange">
         <template #empty>
           <EmptyState description="暂无执行记录" :image-size="80">
             <el-button type="primary" @click="router.push('/cases')">前往用例管理执行用例</el-button>
           </EmptyState>
         </template>
+        <el-table-column type="selection" width="42" />
         <el-table-column prop="id" label="ID" width="70" sortable="custom" />
         <el-table-column label="项目" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ row.project_name || `#${row.project_id}` || '—' }}</template>
@@ -213,8 +219,7 @@
     </el-card>
 
     <!-- 清理旧记录对话框 -->
-    <el-dialog v-model="cleanupVisible" title="清理旧执行记录" width="420px" align-center :close-on-click-modal="false">
-      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 16px">
+    <el-dialog v-model="cleanupVisible" title="清理旧执行记录" width="420px" align-center :close-on-click-modal="false">      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 16px">
         将永久删除指定天数前的执行记录（含步骤和断言），此操作不可恢复。
       </el-alert>
       <el-form label-width="100px">
@@ -228,6 +233,14 @@
         <el-button type="danger" :loading="cleanupLoading" @click="onCleanup">确认清理</el-button>
       </template>
     </el-dialog>
+
+    <!-- 批量导出：要素自选（基础列恒在，勾选补充要素；全不勾 = 全量） -->
+    <ReportExportDialog
+      v-model:visible="batchExportVisible"
+      :title="`批量导出 ${selectedIds.length} 条执行记录`"
+      :loading="batchExportLoading"
+      @confirm="onBatchExport"
+    />
   </div>
 </template>
 
@@ -236,7 +249,7 @@ import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading, WarningFilled, Timer, DataAnalysis, Operation } from '@element-plus/icons-vue'
-import { execApi, envApi, planApi, userApi, type Environment, type ExecutionPlan, type ExecutionRecord, type SimpleUser } from '@/api'
+import { execApi, envApi, planApi, userApi, type Environment, type ExecutionPlan, type ExecutionRecord, type ReportExportField, type SimpleUser } from '@/api'
 import { useAppStore } from '@/stores'
 import { storeToRefs } from 'pinia'
 import { formatTime, formatRelativeTime, execStatusType as statusType, execStatusText as statusText } from '@/utils/format'
@@ -245,6 +258,7 @@ import { canManageProject } from '@/utils/permissions'
 import { useFieldDict } from '@/composables/useFieldDict'
 import EmptyState from '@/components/EmptyState.vue'
 import EnvBadge from '@/components/EnvBadge.vue'
+import ReportExportDialog from '@/components/ReportExportDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -287,6 +301,35 @@ async function loadEnvOptions() {
 const cleanupVisible = ref(false)
 const cleanupDays = ref(30)
 const cleanupLoading = ref(false)
+
+// 批量导出（勾选 → xlsx：汇总 + 每条明细，要素自选；上限 50 由后端拦截提示）
+const selectedIds = ref<number[]>([])
+const batchExportVisible = ref(false)
+const batchExportLoading = ref(false)
+
+function onSelectionChange(rows: ExecutionRecord[]) {
+  selectedIds.value = rows.map((r) => r.id)
+}
+
+async function onBatchExport(fields: ReportExportField[] | undefined) {
+  if (!selectedIds.value.length) return
+  batchExportLoading.value = true
+  try {
+    const blob = await execApi.exportBatch(selectedIds.value, fields)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `report_batch_${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}.xlsx`
+    link.click()
+    URL.revokeObjectURL(url)
+    batchExportVisible.value = false
+    ElMessage.success(`已导出 ${selectedIds.value.length} 条执行记录`)
+  } catch (e: any) {
+    ElMessage.error(e.message || '批量导出失败')
+  } finally {
+    batchExportLoading.value = false
+  }
+}
 
 // 服务端分页：page/pageSize 下推 limit/offset，total 用后端同口径 count
 const page = ref(1)

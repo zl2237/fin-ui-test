@@ -1122,6 +1122,19 @@ class AvatarOut(BaseModel):
     name: str
 
 
+# ============ 报告导出要素自选（单条 CSV fields Query / 批量导出 body 共用白名单） ============
+class ReportBatchExportIn(BaseModel):
+    """批量导出报告入参：ids 勾选的执行记录；fields 要素自选（空=全量：请求/响应/断言/提取）"""
+    ids: list[int]
+    fields: list[str] | None = None
+
+
+# ============ 数据集 Excel 导出自选清单 ============
+class DataSetExcelExportIn(BaseModel):
+    """Excel 导出自选清单：selected = {"sheet名": [字段, ...]}（缺省 = 全部平铺字段）"""
+    selected: dict[str, list[str]] | None = None
+
+
 # ============ API 密钥（外部触发） ============
 class ApiKeyCreate(BaseModel):
     """创建密钥请求：用途名 + 归属项目"""

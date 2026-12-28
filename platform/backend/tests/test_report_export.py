@@ -1,11 +1,11 @@
-"""报告 CSV 导出纯函数单测（导出逻辑从前端视图下沉后端）。
+"""报告 CSV/批量 Excel 导出纯函数单测（导出逻辑从前端视图下沉后端）。
 
 已知事实来自前端 exportCsv 原实现的独立复述：
 - BOM 头 + CRLF 行分隔
-- 12 列表头
-- 值内逗号/引号/换行需 CSV 转义
+- 13 列表头（fields 缺省 = 全量：基础 7 列 + 断言 3 列 + 请求/响应/提取）
+- 值内逗号/引号/换行需 CSV 转义；公式引导符开头前置单引号
 """
-from app.services.report_export import export_report_html, export_steps_csv
+from app.services.report_export import export_batch_excel, export_report_html, export_steps_csv
 
 
 class _Step:
@@ -40,9 +40,17 @@ class TestExportStepsCsv:
     def test_bom_and_header_row(self):
         csv = export_steps_csv([])
         assert csv.startswith("\ufeff")
-        # BOM 紧贴表头（与前端原实现一致：'\ufeff' + header）
+        # BOM 紧贴表头（fields 缺省 = 全量，比旧 12 列多「提取结果」）
         lines = csv.split("\r\n")
-        assert lines[0] == "\ufeff序号,步骤名称,方法,路径,HTTP状态码,耗时(ms),步骤状态,断言通过,断言总数,断言详情,请求体,响应体"
+        assert lines[0] == ("\ufeff序号,步骤名称,方法,路径,HTTP状态码,耗时(ms),步骤状态,"
+                            "断言通过,断言总数,断言详情,请求体,响应体,提取结果")
+
+    def test_fields_subset_trims_columns(self):
+        # 要素自选：只勾 request → 基础列 + 请求体
+        csv = export_steps_csv([], fields=["request"])
+        header = csv.split("\r\n")[0].lstrip("\ufeff")
+        assert header == "序号,步骤名称,方法,路径,HTTP状态码,耗时(ms),步骤状态,请求体"
+        # 非法要素由路由层白名单拦截，这里不重复校验
 
     def test_step_row_contains_counts_and_assert_details(self):
         steps = [_Step(assertions=[_Assert(), _Assert(result=False, actual_value="1")])]
@@ -381,3 +389,45 @@ class TestExportReportHtmlUi:
         assert ">响应</label>" in html
         assert "状态码" in html and "请求头" in html and "请求体" in html
         assert '<span class="sp-kind">UI</span>' not in html
+
+
+class TestExportBatchExcel:
+    """批量导出（汇总 + 每条执行一个明细 sheet，列随 fields 自选）"""
+
+    def _rec(self, exec_id, **kw):
+        from datetime import datetime
+        r = _Record(id=exec_id, **kw)
+        r.started_at = datetime(2026, 1, 1, 10, 0, 0)
+        r.ended_at = datetime(2026, 1, 1, 10, 0, 5)
+        r.trigger_type = "plan"
+        r.plan_name = "晨间冒烟"
+        r.dataset_row = {"row_index": 1, "label": "默认套", "data": {}}
+        r.steps = [_Step()]
+        return r
+
+    def _load(self, data: bytes):
+        from openpyxl import load_workbook
+        import io
+        return load_workbook(io.BytesIO(data))
+
+    def test_summary_and_detail_sheets(self):
+        wb = self._load(export_batch_excel([self._rec(11), self._rec(12)]))
+        assert wb.sheetnames[0] == "汇总"
+        assert wb.sheetnames[1:] == ["下单链路-11", "下单链路-12"]
+        head = [c.value for c in wb["汇总"][1]]
+        assert "执行ID" in head and "方案" in head and "数据套" in head
+        row = [c.value for c in wb["汇总"][2]]
+        assert row[0] == 11 and row[4] == "晨间冒烟" and row[-1] == "默认套"
+        assert row[9] == 5.0  # 总耗时(秒)
+
+    def test_detail_columns_follow_fields(self):
+        wb = self._load(export_batch_excel([self._rec(11)], fields=["assertions"]))
+        detail = wb["下单链路-11"]
+        head = [c.value for c in detail[1]]
+        assert "请求体" not in head and "断言通过" in head
+        # 明细行有数据（_Step 默认无断言：断言通过/总数 = 0）
+        assert detail.cell(row=2, column=1).value == 1
+
+    def test_illegal_sheet_chars_replaced(self):
+        wb = self._load(export_batch_excel([self._rec(13, case_name="a/b:c[d]e")]))
+        assert "a_b_c_d_e-13" in wb.sheetnames

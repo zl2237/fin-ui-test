@@ -101,7 +101,7 @@
           >
             终止
           </el-button>
-          <el-button size="small" @click="exportCsv" :disabled="!steps.length">导出 CSV</el-button>
+          <el-button size="small" @click="csvExportVisible = true" :disabled="!steps.length">导出 CSV</el-button>
           <el-button size="small" @click="exportHtml" :disabled="!steps.length">导出 HTML</el-button>
           <!-- 执行录屏回放：环境开了录屏（browser_config.video）时 summary 带 video_file_id -->
           <el-button
@@ -532,6 +532,14 @@
       :initial-body="currentStep?.request_body ?? {}"
       @replayed="(passed) => passed && load(true)"
     />
+
+    <!-- CSV 导出要素自选（基础列恒在，勾选补充要素） -->
+    <ReportExportDialog
+      v-model:visible="csvExportVisible"
+      title="导出 CSV"
+      :loading="csvExportLoading"
+      @confirm="onCsvExportConfirm"
+    />
   </div>
 </template>
 
@@ -550,12 +558,13 @@ import DiffValue from '@/components/DiffValue.vue'
 import EnvBadge from '@/components/EnvBadge.vue'
 import StepTrendChart from '@/components/StepTrendChart.vue'
 import BurstFx from '@/components/BurstFx.vue'
-import { execApi, fileApi, type ExecutionRecord, type StepRecord } from '@/api'
+import { execApi, fileApi, type ExecutionRecord, type ReportExportField, type StepRecord } from '@/api'
 import { generateReportFilename } from '@/utils/reportFilename'
 import { quickRun, quickRunLocation, quickRunMessage } from '@/utils/runCase'
 import { execStatusType as stepType, execStatusText as statusText } from '@/utils/format'
 import { uiActionName } from '@/utils/ui'
 import { useExecutionRunner } from '@/composables/useExecutionRunner'
+import ReportExportDialog from '@/components/ReportExportDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -1039,29 +1048,53 @@ function stepTimeText(s: StepRecord) {
 }
 
 // ===== 导出 CSV / HTML（后端组装：/reports/executions/{id}/export，视图只负责下载） =====
-async function exportCsv() {
-  await downloadExport('csv', '已导出 CSV')
+const csvExportVisible = ref(false)
+const csvExportLoading = ref(false)
+
+/** CSV 要素自选导出（弹窗确认；fields=undefined 表示全量） */
+async function onCsvExportConfirm(fields: ReportExportField[] | undefined) {
+  if (!steps.value.length || !record.value?.id) return
+  csvExportLoading.value = true
+  try {
+    const blob = await execApi.exportReport(record.value.id, 'csv', fields)
+    downloadBlob(blob, generateReportFilename({
+      caseName: record.value?.case_name,
+      envName: record.value?.env_name,
+      status: record.value?.status,
+      ext: 'csv',
+    }))
+    csvExportVisible.value = false
+    ElMessage.success('已导出 CSV')
+  } catch (e: any) {
+    ElMessage.error(e.message || '导出失败')
+  } finally {
+    csvExportLoading.value = false
+  }
 }
 
 async function exportHtml() {
   await downloadExport('html', '已导出 HTML 报告')
 }
 
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
 async function downloadExport(format: 'csv' | 'html', okMsg: string) {
   if (!steps.value.length || !record.value?.id) return
   try {
     const blob = await execApi.exportReport(record.value.id, format)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = generateReportFilename({
+    downloadBlob(blob, generateReportFilename({
       caseName: record.value?.case_name,
       envName: record.value?.env_name,
       status: record.value?.status,
       ext: format,
-    })
-    link.click()
-    URL.revokeObjectURL(url)
+    }))
     ElMessage.success(okMsg)
   } catch (e: any) {
     ElMessage.error(e.message || '导出失败')

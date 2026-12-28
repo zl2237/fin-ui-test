@@ -91,6 +91,12 @@
                 <el-button v-if="!current.bound" size="small" type="success" plain
                            @click="bindDataset(current)">加入绑定</el-button>
                 <el-button v-else size="small" plain @click="bindDataset(current)">取消绑定</el-button>
+                <el-tooltip content="每个 sheet 行一个 worksheet（字段|值|说明），往右加列即可多套录入" placement="top">
+                  <el-button size="small" @click="openExportExcel">导出 Excel</el-button>
+                </el-tooltip>
+                <el-tooltip content="每个数据列生成一个数据集（文件名-1/2…），以第一个绑定数据集为底版并自动绑定" placement="top">
+                  <el-button size="small" @click="triggerImportExcel">导入 Excel</el-button>
+                </el-tooltip>
                 <el-button size="small" @click="copyDataset">复制</el-button>
                 <el-button size="small" @click="importVisible = true">批量导入</el-button>
                 <el-button size="small" @click="renameDataset">改名</el-button>
@@ -116,6 +122,29 @@
       :existing-rows="current?.rows ?? []"
       @imported="onRowsSaved"
     />
+
+    <!-- 导出 Excel：可自选导出字段（全不勾 = 全部平铺字段） -->
+    <el-dialog v-model="exportVisible" title="导出 Excel" width="420px" align-center :close-on-click-modal="false">
+      <div class="excel-tip">每个 sheet 行一个 worksheet（字段 | 值 | 说明）。勾选要导出的字段（全不勾 = 全部）：</div>
+      <el-checkbox-group v-model="exportFields">
+        <el-checkbox v-for="f in exportFieldOptions" :key="f" :value="f">{{ f }}</el-checkbox>
+      </el-checkbox-group>
+      <template #footer>
+        <el-button @click="exportVisible = false">取消</el-button>
+        <el-button type="primary" :loading="exportLoading" @click="onExportExcel">
+          {{ exportFields.length ? '导出' : '全部导出' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 导入 Excel：每个数据列生成一个数据集并自动绑定 -->
+    <input
+      ref="excelInput"
+      class="excel-input"
+      type="file"
+      accept=".xlsx"
+      @change="onImportExcel"
+    >
   </div>
 </template>
 
@@ -470,6 +499,86 @@ async function onRowsSaved() {
   await load()
 }
 
+// ===== Excel 导出 / 导入（每个数据列一套数据集；与 API 平台同款交互） =====
+const exportVisible = ref(false)
+const exportFields = ref<string[]>([])
+const exportLoading = ref(false)
+const excelInput = ref<HTMLInputElement | null>(null)
+const importing = ref(false)
+
+/** 当前数据集全部 sheet 的字段并集（排除 nodes；field_order 引导 + 余键续尾） */
+const exportFieldOptions = computed(() => {
+  const seen = new Set<string>()
+  for (const r of current.value?.rows ?? []) {
+    const data = r.data || {}
+    for (const k of (r.field_order || [])) if (k in data && k !== 'nodes') seen.add(k)
+    for (const k of Object.keys(data)) if (k !== 'nodes') seen.add(k)
+  }
+  return [...seen]
+})
+
+function openExportExcel() {
+  if (!current.value) return
+  exportFields.value = [...exportFieldOptions.value] // 每次打开默认全选
+  exportVisible.value = true
+}
+
+async function onExportExcel() {
+  if (!current.value) return
+  exportLoading.value = true
+  try {
+    // 全选 = 缺省全量；部分勾选 = selected 按 sheet 名圈定该 sheet 拥有的字段
+    const all = exportFieldOptions.value
+    const picked = new Set(exportFields.value)
+    let selected: Record<string, string[]> | undefined
+    if (all.length && picked.size && picked.size !== all.length) {
+      selected = {}
+      for (const r of current.value.rows ?? []) {
+        const fs = Object.keys(r.data || {}).filter((k) => k !== 'nodes' && picked.has(k))
+        if (fs.length) selected[r.label] = fs
+      }
+      if (!Object.keys(selected).length) selected = undefined
+    }
+    const blob = await datasetApi.exportExcel(current.value.id, selected)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${current.value.name}.xlsx`
+    link.click()
+    URL.revokeObjectURL(url)
+    exportVisible.value = false
+    ElMessage.success('已导出 Excel（往右加列即可多套录入）')
+  } catch (e: any) {
+    ElMessage.error(e.message || '导出失败')
+  } finally {
+    exportLoading.value = false
+  }
+}
+
+function triggerImportExcel() {
+  if (!currentCase.value) return
+  excelInput.value?.click()
+}
+
+async function onImportExcel(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = '' // 允许重复选择同一文件
+  if (!file || !currentCase.value) return
+  importing.value = true
+  try {
+    const ds = await datasetApi.importExcel(currentCase.value.id, file)
+    ElMessage.success(`已从「${file.name}」导入数据集「${ds.name}」并自动绑定`)
+    currentId.value = ds.id
+    await load()
+    writeLast()
+  } catch (e: any) {
+    ElMessage.error(e.message || '导入失败')
+  } finally {
+    importing.value = false
+  }
+}
+
 onMounted(load)
 watch(() => store.currentProjectId, () => {
   currentCase.value = null
@@ -567,6 +676,11 @@ watch(() => store.currentProjectId, () => {
 /* 隐藏的原生文件选择（点「导入 Excel」触发） */
 .excel-input {
   display: none;
+}
+.excel-tip {
+  font-size: var(--fs-sm);
+  color: var(--app-text-muted);
+  margin-bottom: 10px;
 }
 .main-head {
   display: flex;

@@ -625,6 +625,18 @@ export const datasetApi = {
   // 行整体替换（编辑完一次保存，行号后端重编 1..n；至少一行；新 sheet 形态载荷）
   replaceRows: (id: number, rows: DataSetSheetIn[]) =>
     http.put<DataSetManage>(`/datasets/${id}/rows`, { rows }).then((r) => r.data),
+  // Excel 导出（每个 sheet 行一个 worksheet：字段|值|说明；selected = {sheet名: [字段]} 自选导出字段）
+  exportExcel: (id: number, selected?: Record<string, string[]>) =>
+    http.post<Blob>(`/datasets/${id}/export-excel`, selected && Object.keys(selected).length ? { selected } : null,
+                    { responseType: 'blob' }).then((r) => r.data),
+  // Excel 多套导入（每个数据列生成一个数据集，自动绑定），返回首个新数据集
+  importExcel: (caseId: number, file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return http.post<DataSetManage>(`/datasets/import-excel?case_id=${caseId}`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then((r) => r.data)
+  },
 }
 
 // ============ TestSchedule 定时任务 ============
@@ -712,6 +724,14 @@ export const planApi = {
   // 一键执行：预检失败 400 零记录；返回本次全部记录（记录数 = Σ(成员选中数据集 sheet 数 × run_count)）
   execute: (id: number) =>
     http.post<ExecutionRecord[]>(`/plans/${id}/execute`).then((r) => r.data),
+  // 现场 Excel 执行（worksheet 名 = 成员用例名；多套数据往右加列，每套展开一条记录）
+  executeExcel: (id: number, file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return http.post<ExecutionRecord[]>(`/plans/${id}/execute-excel`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then((r) => r.data)
+  },
 }
 
 // ============ ProjectVersion 项目版本 ============
@@ -730,6 +750,15 @@ export const projectVersionApi = {
 }
 
 // ============ Execution / Report ============
+/** 报告导出要素自选白名单（base 列序号/步骤/方法/路径/状态码/耗时/状态恒在） */
+export type ReportExportField = 'request' | 'response' | 'assertions' | 'extract'
+export const REPORT_EXPORT_FIELDS: { key: ReportExportField; label: string }[] = [
+  { key: 'request', label: '请求体' },
+  { key: 'response', label: '响应体' },
+  { key: 'assertions', label: '断言详情' },
+  { key: 'extract', label: '提取结果' },
+]
+
 export const execApi = {
   list: (params?: { case_id?: number; project_id?: number; created_by?: number; limit?: number; offset?: number; case_name?: string; status?: string; start_time?: string; end_time?: string; sort_by?: string; order?: string; plan_id?: number; env_id?: number }) =>
     http.get<{ items: ExecutionRecord[]; total: number }>('/executions', { params }).then((r) => r.data),
@@ -741,9 +770,18 @@ export const execApi = {
   terminate: (id: number) => http.post<ExecutionRecord>(`/executions/${id}/terminate`).then((r) => r.data),
   // 报告详情与 get 同源（后端 /executions/{id} 单一事实源，/reports 读端点保留给外部调用方）
   report: (id: number) => http.get<ExecutionRecord>(`/executions/${id}`).then((r) => r.data),
-  // 报告导出（后端组装：csv=Excel 兼容 BOM+CRLF；html=自包含单文件报告）
-  exportReport: (id: number, format: 'csv' | 'html') =>
-    http.get<Blob>(`/reports/executions/${id}/export`, { responseType: 'blob', params: { format } }).then((r) => r.data),
+  // 报告导出（后端组装：csv=Excel 兼容 BOM+CRLF；html=自包含单文件报告）。
+  // fields 要素自选（CSV 生效，HTML 恒为全量）；空 = 全量
+  exportReport: (id: number, format: 'csv' | 'html', fields?: ReportExportField[]) =>
+    http.get<Blob>(`/reports/executions/${id}/export`, {
+      responseType: 'blob',
+      params: { format, fields: (fields || []).join(',') },
+    }).then((r) => r.data),
+  // 批量导出勾选的执行记录为一个 xlsx（汇总 sheet + 每条一个明细 sheet，列随 fields 自选）
+  exportBatch: (ids: number[], fields?: ReportExportField[]) =>
+    http.post<Blob>('/reports/executions/export-batch',
+                    { ids, fields: fields && fields.length ? fields : null },
+                    { responseType: 'blob' }).then((r) => r.data),
   cleanup: (days: number, projectId?: number) => http.delete<{ message: string; deleted: number; days: number }>('/executions/cleanup', { params: { days, project_id: projectId } }).then((r) => r.data),
   // 报告页节点重放：bodyOverride 为编辑后的请求体（null=用原快照重发一次）。
   // 断点续跑配套：同口径跑断言与提取，passed=断言全过且请求成功（通过时后端打 replay_passed_at）

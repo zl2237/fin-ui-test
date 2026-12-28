@@ -124,10 +124,13 @@
         <el-table-column label="更新人" width="90" align="center">
           <template #default="{ row }">{{ row.updated_by_name || row.created_by_name || '—' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="170" fixed="right" align="center">
+        <el-table-column label="操作" width="200" fixed="right" align="center">
           <template #default="{ row }">
             <el-tooltip content="一键执行（成员独立并行，先弹执行确认）" placement="top">
               <el-button link type="success" size="small" :icon="VideoPlay" aria-label="一键执行方案" :loading="runningId === row.id" @click="onRun(row)" />
+            </el-tooltip>
+            <el-tooltip content="现场 Excel 执行（worksheet 名=成员用例名，多套数据往右加列，每套一条记录）" placement="top">
+              <el-button link type="success" size="small" :icon="Upload" aria-label="Excel执行方案" :loading="excelRunningId === row.id" @click="triggerExcelRun(row)" />
             </el-tooltip>
             <el-tooltip content="查看执行记录" placement="top">
               <el-button link type="primary" size="small" :icon="DataAnalysis" aria-label="查看执行记录" @click="router.push({ path: '/executions', query: { plan_id: String(row.id) } })" />
@@ -180,6 +183,15 @@
 
     <!-- 执行确认：成员/记录数摘要 -->
     <PlanExecuteDialog v-model="executeDialogVisible" :plan="executePlan" @confirm="onExecuteConfirm" />
+
+    <!-- Excel 执行：隐藏的原生文件选择（点操作列「上传」图标触发） -->
+    <input
+      ref="excelInput"
+      class="excel-input"
+      type="file"
+      accept=".xlsx"
+      @change="onExcelFilePicked"
+    >
   </div>
 </template>
 
@@ -187,7 +199,7 @@
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, VideoPlay, DataAnalysis, Edit, Delete, WarningFilled, Search } from '@element-plus/icons-vue'
+import { Plus, VideoPlay, DataAnalysis, Edit, Delete, WarningFilled, Search, Upload } from '@element-plus/icons-vue'
 import { envApi, planApi, type ExecutionPlan } from '@/api'
 import { useAppStore } from '@/stores'
 import { storeToRefs } from 'pinia'
@@ -292,6 +304,36 @@ async function startRun(row: ExecutionPlan) {
     ElMessage.error(e.message || '执行失败')
   } finally {
     runningId.value = null
+  }
+}
+
+// ===== 现场 Excel 执行（worksheet 名 = 成员用例名；每套数据展开一条记录） =====
+const excelInput = ref<HTMLInputElement | null>(null)
+const excelRunningId = ref<number | null>(null)
+let excelPlan: ExecutionPlan | null = null
+
+function triggerExcelRun(row: ExecutionPlan) {
+  if (!row.item_count) return ElMessage.warning('方案未配置成员，请先编辑添加用例')
+  excelPlan = row
+  excelInput.value?.click()
+}
+
+async function onExcelFilePicked(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = '' // 允许重复选择同一文件
+  if (!file || !excelPlan) return
+  const plan = excelPlan
+  excelRunningId.value = plan.id
+  try {
+    const records = await planApi.executeExcel(plan.id, file)
+    ElMessage.success(`已按「${file.name}」提交 ${records.length} 条执行记录`)
+    router.push({ path: '/executions', query: { plan_id: String(plan.id) } })
+  } catch (e: any) {
+    ElMessage.error(e.message || 'Excel 执行失败')
+  } finally {
+    excelRunningId.value = null
+    excelPlan = null
   }
 }
 
@@ -414,5 +456,9 @@ watch(currentProjectId, (newId) => {
   margin-left: 8px;
   font-size: var(--fs-sm);
   color: var(--app-text-muted);
+}
+/* 隐藏的原生文件选择（点操作列「Excel执行」图标触发） */
+.excel-input {
+  display: none;
 }
 </style>
