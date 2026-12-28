@@ -652,6 +652,9 @@ def update_testcase(db: Session, case: models.TestCase, data: schemas.TestCaseUp
 
 def delete_testcase(db: Session, case: models.TestCase):
     """删除用例：其私有数据集（场景包）随宿主级联删除（含行 + 解绑），防外键约束 500。"""
+    # AI 生成记录的 case_id 外键无级联：删除前置空引用（记录保留，溯源指针失效）
+    db.query(models.AiGenerationRecord).filter(
+        models.AiGenerationRecord.case_id == case.id).update({"case_id": None})
     _clear_datasets(db, case_id=case.id)
     db.delete(case)
     db.commit()

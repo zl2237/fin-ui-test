@@ -77,6 +77,20 @@ def upsert_llm_config(
 
 # ============ 生成记录 ============
 
+def _fill_case_confirmed(db: Session, records) -> None:
+    """回填 case_confirmed（关联草稿用例是否已转正）：前端按钮态数据源，批量查避免 N+1。"""
+    records = records if isinstance(records, list) else [records]
+    case_ids = {r.case_id for r in records if r.case_id}
+    confirmed: set[int] = set()
+    if case_ids:
+        rows = db.query(models.TestCase.id).filter(
+            models.TestCase.id.in_(case_ids),
+            models.TestCase.case_status == "confirmed").all()
+        confirmed = {r[0] for r in rows}
+    for r in records:
+        r.case_confirmed = r.case_id in confirmed
+
+
 @router.post("/projects/{project_id}/ai-generations", response_model=schemas.AiGenerationOut)
 def create_generation(
     project_id: int,
@@ -114,9 +128,11 @@ def list_generations(
     _user: models.User = Depends(get_current_user),
 ):
     """项目生成记录列表（倒序，前端轮询刷新）"""
-    return db.query(models.AiGenerationRecord).filter(
+    records = db.query(models.AiGenerationRecord).filter(
         models.AiGenerationRecord.project_id == project_id
     ).order_by(models.AiGenerationRecord.id.desc()).limit(50).all()
+    _fill_case_confirmed(db, records)
+    return records
 
 
 @router.get("/ai-generations/{record_id}", response_model=schemas.AiGenerationOut)
@@ -129,6 +145,7 @@ def get_generation(
     record = db.get(models.AiGenerationRecord, record_id)
     if not record:
         raise HTTPException(404, "生成记录不存在")
+    _fill_case_confirmed(db, record)
     return record
 
 

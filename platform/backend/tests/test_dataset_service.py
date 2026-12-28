@@ -112,7 +112,7 @@ class TestDeleteCascade:
                 return [(i,) for i in ds_ids] if self.id_col else []
 
             def update(self, values=None, synchronize_session=False):
-                calls.append("unbind:TestCase")
+                calls.append(f"update:{getattr(self.target, '__name__', 'col')}")
 
             def delete(self, synchronize_session=False):
                 calls.append(f"del:{getattr(self.target, '__name__', 'col')}")
@@ -125,13 +125,12 @@ class TestDeleteCascade:
         return db, calls
 
     def test_delete_testcase_clears_its_datasets_first(self):
-        """删用例：先删行 → 删数据集 → 删用例本体（外键安全顺序；
-        绑定多选后无 test_cases.dataset_id 引用需解绑）"""
+        """删用例：先置空 AI 生成记录引用 → 删行 → 删数据集 → 删用例本体（外键安全顺序）"""
         from app.crud import legacy
         db, calls = self._db_spy(ds_ids=[7, 8])
         legacy.delete_testcase(db, SimpleNamespace(id=11))
-        assert calls[:2] == ["del:DataSetRow", "del:DataSet"]
-        assert len(calls) == 4 and calls[2].startswith("del_host:") and calls[3] == "commit"
+        assert calls[:3] == ["update:AiGenerationRecord", "del:DataSetRow", "del:DataSet"]
+        assert len(calls) == 5 and calls[3].startswith("del_host:") and calls[4] == "commit"
 
     def test_delete_project_clears_project_datasets_first(self):
         """删项目：先清项目名下数据集（行+集），再删项目（走既有 ORM 级联）"""
@@ -142,11 +141,12 @@ class TestDeleteCascade:
         assert calls[2].startswith("del_host:") and calls[-1] == "commit"
 
     def test_delete_testcase_without_datasets_skips_cleanup(self):
-        """用例名下无数据集：不动 DataSet 表，直接删用例"""
+        """用例名下无数据集：不动 DataSet 表，仅置空 AI 引用后直接删用例"""
         from app.crud import legacy
         db, calls = self._db_spy(ds_ids=[])
         legacy.delete_testcase(db, SimpleNamespace(id=11))
-        assert calls == [calls[0], "commit"] and calls[0].startswith("del_host:")
+        assert calls == ["update:AiGenerationRecord", calls[1], "commit"]
+        assert calls[1].startswith("del_host:")
 
 
 # ============ 单节点入参配置保存（入参收敛到数据集行） ============

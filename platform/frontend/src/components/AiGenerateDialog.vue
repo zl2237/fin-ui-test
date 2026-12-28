@@ -141,6 +141,8 @@
           <el-table-column label="操作" width="96" align="center">
             <template #default="{ row }">
               <el-button v-if="row.status === 'running'" link type="danger" size="small" @click="onCancelAi(row)">取消</el-button>
+              <el-tag v-else-if="row.status === 'success' && row.case_id && row.case_confirmed"
+                      type="success" size="small" effect="plain">已转正</el-tag>
               <el-button v-else-if="row.status === 'success' && row.case_id"
                          link type="primary" size="small" @click="onConfirmAi(row)">转正</el-button>
               <EllipsisTip v-else-if="row.status === 'failed'" :text="row.error || '探索失败'" :max-lines="1" />
@@ -302,11 +304,18 @@ async function onCancelAi(row: AiGeneration) {
 async function onConfirmAi(row: AiGeneration) {
   try {
     const res = await aiGenerationApi.confirm(row.id)
+    row.case_confirmed = true  // 本地即时反馈，不等下一次轮询
     ElMessage.success(res.message)
     emit('generated', res.case_id)  // 让用例列表刷新
     loadRecords()
   } catch (e: any) {
-    ElMessage.warning(e.message || '转正失败')
+    // 状态不同步时的兜底：后端判已转正 → 本地按钮态同步，提示而非报错
+    if (String(e?.message || '').includes('已转正')) {
+      row.case_confirmed = true
+      ElMessage.info('该用例已转正')
+    } else {
+      ElMessage.warning(e.message || '转正失败')
+    }
   }
 }
 
@@ -398,6 +407,8 @@ function poll() {
     if (!record.value || !visible.value) return
     try {
       record.value = await aiGenerationApi.get(record.value.id)
+      // 转正态以后端为准（用例列表/别处转正后，footer 按钮同步置灰）
+      if (record.value.case_confirmed) confirmed.value = true
       if (record.value.status === 'running') poll()
     } catch {
       poll()
@@ -413,7 +424,13 @@ async function confirmCase() {
     ElMessage.success('已转正，可在用例列表查看')
     emit('generated', record.value.case_id as number)
   } catch (e: any) {
-    ElMessage.error(e.message || '转正失败')
+    // 状态不同步时的兜底：后端判已转正 → 本地按钮置灰，提示而非报错
+    if (String(e?.message || '').includes('已转正')) {
+      confirmed.value = true
+      ElMessage.info('该用例已转正')
+    } else {
+      ElMessage.error(e.message || '转正失败')
+    }
   }
 }
 

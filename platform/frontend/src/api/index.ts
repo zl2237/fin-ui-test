@@ -281,6 +281,8 @@ export interface AiGeneration {
   trace_json?: { steps?: AiTraceStep[] } | null
   error?: string | null; steps_used?: number | null; duration_s?: number | null
   case_id?: number | null; created_at?: string
+  /** 关联草稿用例是否已转正（列表/详情回填，转正按钮态数据源） */
+  case_confirmed?: boolean
 }
 export interface AiTraceStep {
   step?: number | null

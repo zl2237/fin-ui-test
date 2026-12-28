@@ -1204,4 +1204,5 @@ class AiGenerationOut(ORMBase):
     steps_used: int | None = None
     duration_s: int | None = None
     case_id: int | None = None
+    case_confirmed: bool = False  # 关联草稿用例是否已转正（列表/详情回填，前端按钮态）
     created_at: datetime | None = None
