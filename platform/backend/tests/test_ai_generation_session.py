@@ -94,4 +94,6 @@ class TestRunnerInject:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
         import browser_use_runner as runner
         # 无浏览器监听该端口：websockets 连接失败 → False（探索回退自行登录）
-        assert runner._cdp_set_cookies(19999, [{"name": "a", "value": "b", "url": "https://x"}]) is False
+        assert runner._cdp_set_cookies(
+            "ws://127.0.0.1:19999/devtools/browser/uuid",
+            [{"name": "a", "value": "b", "url": "https://x"}]) is False

@@ -173,8 +173,10 @@ def _pick_structured(result):
     return None
 
 
-def _cdp_set_cookies(port: int, cookies: list[dict]) -> bool:
-    """浏览器级 CDP Storage.setCookies（browser ws 端点，无需页面会话；websockets 15 API）"""
+def _cdp_set_cookies(ws_url: str, cookies: list[dict]) -> bool:
+    """浏览器级 CDP Storage.setCookies（browser ws 端点，无需页面会话；websockets 15 API）。
+    ws_url 必须用 DevToolsActivePort 第二行的真实路径——新版 Chrome 的
+    /devtools/browser 是 404（旧版兼容别名被移除），写死会静默 404 导致注入永远失败。"""
     import asyncio
 
     try:
@@ -183,7 +185,7 @@ def _cdp_set_cookies(port: int, cookies: list[dict]) -> bool:
         return False
 
     async def _run() -> bool:
-        async with websockets.connect(f"ws://127.0.0.1:{port}/devtools/browser") as ws:
+        async with websockets.connect(ws_url) as ws:
             await ws.send(json.dumps({"id": 1, "method": "Storage.setCookies",
                                       "params": {"cookies": cookies}}))
             while True:
@@ -193,15 +195,17 @@ def _cdp_set_cookies(port: int, cookies: list[dict]) -> bool:
 
     try:
         return asyncio.run(asyncio.wait_for(_run(), timeout=10))
-    except Exception:
+    except Exception as e:
+        print(f"[inject] CDP 注入失败: {type(e).__name__}: {e}")
         return False
 
 
 def _launch_logged_in_browser(payload: dict) -> "tuple[subprocess.Popen, str] | None":
     """预启动登录态浏览器：失败一律返回 None（探索回退自行登录，不阻塞任务）。
 
-    chrome --remote-debugging-port=0 会把实际端口写进 user-data-dir/DevToolsActivePort
-    （首行端口、次行 ws path），读文件拿端口避免固定端口冲突。"""
+    chrome --remote-debugging-port=0 会把实际端口/浏览器 ws 路径写进
+    user-data-dir/DevToolsActivePort（首行端口、次行 /devtools/browser/<uuid>），
+    读文件拿端口避免固定端口冲突。"""
     inj = payload.get("inject_cookie") or {}
     chrome = payload.get("chrome_path")
     if not (inj.get("name") and inj.get("value")) or not chrome:
@@ -214,7 +218,8 @@ def _launch_logged_in_browser(payload: dict) -> "tuple[subprocess.Popen, str] | 
         args.insert(1, "--no-sandbox")  # 服务器 root 跑 chrome 必加
     try:
         proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
+    except OSError as e:
+        print(f"[inject] chrome 启动失败: {e}")
         return None
     port_file = Path(udir) / "DevToolsActivePort"
     for _ in range(50):  # ≤10s 等调试端口就绪
@@ -222,12 +227,13 @@ def _launch_logged_in_browser(payload: dict) -> "tuple[subprocess.Popen, str] | 
             return None
         if port_file.exists():
             try:
-                port = int(port_file.read_text().splitlines()[0].strip())
+                lines = port_file.read_text().split()
+                port, ws_path = int(lines[0]), lines[1]
             except (OSError, ValueError, IndexError):
                 break
             cookie = {"name": inj["name"], "value": inj["value"], "url": inj.get("url")}
-            if _cdp_set_cookies(port, [cookie]):
-                return proc, f"http://127.0.0.1:{port}"
+            if _cdp_set_cookies(f"ws://127.0.0.1:{port}{ws_path}", [cookie]):
+                return proc, f"http://127.0.0.1:{port}"  # cdp_url 交 browser-use（它自会查 /json/version）
             break  # 注入失败：杀掉自启浏览器，走默认自行登录路径
         time.sleep(0.2)
     try:
