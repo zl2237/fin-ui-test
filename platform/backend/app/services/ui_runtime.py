@@ -1037,9 +1037,43 @@ class UiRuntime:
         # 自定义下拉回退：点开触发器 → 按可见文本点选项（visible 过滤防命中隐藏实例）
         target.click(timeout=timeout_ms)
         page.wait_for_timeout(300)  # 下拉面板渲染间隙
-        for v in values:
-            page.get_by_text(v, exact=False).filter(visible=True).first.click(timeout=timeout_ms)
+        try:
+            for v in values:
+                page.get_by_text(v, exact=False).filter(visible=True).first.click(
+                    timeout=min(timeout_ms, 5000))
+        except Exception as e:  # noqa: BLE001 选项点不到 → 尝试「更多筛选」容错
+            # 容错（用例 #311 实证）：筛选字段在「更多筛选」弹窗内时，AI 探索常漏录
+            # 「打开弹窗」前置步骤——执行时直接点主页面触发器，展开的是字段选择面板，
+            # 目标选项自然点不到。先关掉误开的面板（Escape），点开「更多筛选」重试一次
+            if not self._retry_via_more_filter(page, values, timeout_ms):
+                raise UiActionError(
+                    f"下拉选项 {values} 未找到，且「更多筛选」容错未能命中：{desc}") from e
+            return {"target": desc, "value": values, "mode": "more-filter"}
         return {"target": desc, "value": values, "mode": "custom-dropdown"}
+
+    def _retry_via_more_filter(self, page, values, timeout_ms) -> bool:
+        """「更多筛选」弹窗容错：打开弹窗 → 按文本点目标选项 → 关闭弹窗。
+
+        被测系统筛选区的高级字段收纳在「更多筛选」弹窗里；AI 生成用例时可能漏录
+        打开弹窗的前置步骤（用例 #311「政策类型」实证）。返回 True 表示已选中目标。
+        """
+        more_btn = page.get_by_text("更多筛选", exact=False).filter(visible=True).first
+        if not more_btn.is_visible():
+            return False
+        page.keyboard.press("Escape")  # 关掉误开的下拉面板
+        page.wait_for_timeout(200)
+        more_btn.click(timeout=timeout_ms)
+        page.wait_for_timeout(500)
+        for v in values:
+            opt = page.locator(".el-select-dropdown__item, .el-checkbox").filter(
+                has_text=v).first
+            opt.click(timeout=min(timeout_ms, 5000))
+        # 关闭弹窗（点「收起」或 Escape，失败不阻塞——后续步骤仍可继续）
+        try:
+            page.keyboard.press("Escape")
+        except Exception:  # noqa: BLE001 关闭失败不阻塞
+            pass
+        return True
 
     def _do_check(self, page, params, timeout_ms):
         locator, desc = self._locator(params)

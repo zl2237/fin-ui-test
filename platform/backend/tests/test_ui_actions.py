@@ -603,6 +603,28 @@ class TestSelectOption:
         assert rt._page.evaluate(
             "document.querySelectorAll('.el-select-dropdown__item')[0].dataset.hit") is None
 
+    def test_more_filter_fallback(self, rt):
+        """「更多筛选」弹窗容错（用例 #311 实证）：目标选项不在主页面的下拉面板里
+        （筛选字段收纳在弹窗内、AI 漏录打开弹窗步骤）→ 点开「更多筛选」后重试命中"""
+        _load(rt, """
+        <div class="el-select" id="trig"><input placeholder="政策类型"></div>
+        <div id="main-drop" style="display:none">
+          <ul><li class="el-select-dropdown__item">字段A</li></ul></div>
+        <button id="more-btn" onclick="document.getElementById('dlg').style.display='block'">更多筛选</button>
+        <div id="dlg" style="display:none">
+          <div class="el-select-dropdown__item" onclick="this.dataset.hit=1">结算业务</div>
+        </div>
+        <script>
+          document.getElementById('trig').addEventListener('click', () => {
+            document.getElementById('main-drop').style.display = 'block';
+          });
+        </script>""")
+        facts = rt.run_action({"action": "select_option", "values": ["结算业务"],
+                               "element": {"strategy": "css", "value": "#trig"}})
+        assert facts["mode"] == "more-filter"
+        assert rt._page.evaluate(
+            "document.querySelector('#dlg .el-select-dropdown__item').dataset.hit") == "1"
+
 
 # ---------- click 的 skip_if_visible 状态守卫（exec 1104 实证） ----------
 
