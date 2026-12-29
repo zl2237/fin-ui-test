@@ -215,8 +215,6 @@ def build_locator(page, strategies: dict):
         if key == "placeholder":
             # exact 精确匹配：检索区存在"提单号"/"提单号批量"同类 placeholder，子串会误中
             return page.get_by_placeholder(val, exact=True)
-        if key == "button":
-            return page.get_by_role("button", name=val)
         if key == "tab":
             # 原框架语义：value 是 tab 的 DOM id（如 tab-order_actual_cost），
             # 非 accessible name（get_by_role(name=id) 恒匹配不到——费用 tab 实证）
@@ -225,8 +223,13 @@ def build_locator(page, strategies: dict):
             # 内联角色定位：role=角色名，role_extra=可访问名（如 role=tab + name=报关）
             return page.get_by_role(val, name=strategies.get("role_extra") or None)
         if key in ("text", "checkbox", "toast"):
-            # checkbox/toast 本质是"按可见文本定位"（Element UI 的复选框标签/全局提示）
-            return page.get_by_text(val, exact=False)
+            # checkbox/toast 本质是"按可见文本定位"（Element UI 的复选框标签/全局提示）。
+            # visible 过滤：同文案多处存在时 .first 会命中隐藏实例（折叠菜单/未激活
+            # tab 面板里的同文案 span——exec 1098「任务中心」实证：定位到了但不可见，
+            # click 等待 15s 超时）。visible=True 跳过隐藏项，展开后自然命中可见实例
+            return page.get_by_text(val, exact=False).filter(visible=True)
+        if key == "button":
+            return page.get_by_role("button", name=val).filter(visible=True)
         if key == "css":
             return page.locator(val)
         if key in ("xpath", "full_xpath"):
@@ -891,13 +894,24 @@ class UiRuntime:
         return {"target": desc, "value": value}
 
     def _do_select_option(self, page, params, timeout_ms):
+        """原生 <select> 走 Playwright select_option；自定义下拉（Element Plus 的
+        el-select 非 select 元素）回退「点开触发器 → 点选项文本」。AI 探索时的真实
+        操作就是点开再点选项，录成 select_option 后执行器对非 select 元素调
+        select_option 报 Element is not a <select>（exec 1099「结算业务」实证）。"""
         locator, desc = self._locator(params)
         values = params.get("values") or ([params["value"]] if params.get("value") is not None else [])
         values = [str(self._evaluate(v)) for v in values if str(self._evaluate(v)) != ""]
         if not values:
             return {"target": desc, "skipped": "empty-value"}
-        locator.select_option(values, timeout=timeout_ms)
-        return {"target": desc, "value": values}
+        if locator.evaluate("el => el.tagName.toLowerCase()") == "select":
+            locator.select_option(values, timeout=timeout_ms)
+            return {"target": desc, "value": values}
+        # 自定义下拉回退：点开触发器 → 按可见文本点选项（visible 过滤防命中隐藏实例）
+        locator.click(timeout=timeout_ms)
+        page.wait_for_timeout(300)  # 下拉面板渲染间隙
+        for v in values:
+            page.get_by_text(v, exact=False).filter(visible=True).first.click(timeout=timeout_ms)
+        return {"target": desc, "value": values, "mode": "custom-dropdown"}
 
     def _do_check(self, page, params, timeout_ms):
         locator, desc = self._locator(params)

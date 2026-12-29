@@ -525,6 +525,54 @@ class TestMergedParams:
         assert rt._page.evaluate("document.querySelector('#occl').dataset.hit") == "1"
 
 
+# ---------- select_option：原生 select 与自定义下拉双模（exec 1099 实证） ----------
+
+SELECT_DOM = """
+<select id="native-sel"><option value="a">选项A</option><option value="b">选项B</option></select>
+<div class="el-select" id="fake-select" onclick="
+  document.getElementById('fake-drop').style.display='block'">
+  <div class="el-select__placeholder">政策类型</div>
+</div>
+<div id="fake-drop" style="display:none">
+  <ul><li class="el-select-dropdown__item" onclick="this.dataset.hit=1;
+    document.getElementById('fake-drop').style.display='none'">结算业务</li></ul>
+</div>
+"""
+
+
+class TestSelectOption:
+    ELEMENT = {"strategy": "css", "value": "#fake-select"}
+
+    def test_native_select(self, rt):
+        """原生 <select> 走 Playwright select_option（值/标签均可）"""
+        _load(rt, SELECT_DOM)
+        facts = rt.run_action({"action": "select_option", "values": ["b"],
+                               "element": {"strategy": "css", "value": "#native-sel"}})
+        assert facts["value"] == ["b"]
+        assert "mode" not in facts  # 原生路径无 mode 标记
+        assert rt._page.evaluate("document.getElementById('native-sel').value") == "b"
+
+    def test_custom_dropdown_fallback(self, rt):
+        """el-select 非 <select>：点开触发器 → 按可见文本点选项。
+        AI 探索时的真实操作就是点开再点选项，录成 select_option 后旧执行器
+        直接对非 select 元素调 select_option 报 Element is not a <select>"""
+        _load(rt, SELECT_DOM)
+        facts = rt.run_action({"action": "select_option", "values": ["结算业务"],
+                               "element": self.ELEMENT})
+        assert facts["mode"] == "custom-dropdown"
+        assert facts["value"] == ["结算业务"]
+        assert rt._page.evaluate(
+            "document.querySelector('#fake-drop li').dataset.hit") == "1"
+
+    def test_custom_dropdown_option_missing(self, rt):
+        """选项不存在：点开后文本定位超时，报定位失败（不静默）"""
+        _load(rt, SELECT_DOM)
+        rt._page.set_default_timeout(800)
+        with pytest.raises(Exception, match="Timeout"):
+            rt.run_action({"action": "select_option", "values": ["不存在的选项"],
+                           "element": self.ELEMENT})
+
+
 # ---------- 自定义动作（custom） ----------
 class TestCustomAction:
     @staticmethod

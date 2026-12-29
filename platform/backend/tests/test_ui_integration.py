@@ -55,8 +55,13 @@ class MemorySink:
 
 
 class FakeLocator:
-    def __init__(self, tag):
+    def __init__(self, tag, visible_filtered=False):
         self.tag = tag
+        self.visible_filtered = visible_filtered
+
+    def filter(self, visible=None):
+        assert visible is True
+        return FakeLocator(self.tag, visible_filtered=True)
 
 
 class FakePage:
@@ -146,6 +151,19 @@ class TestBuildLocator:
         page = FakePage()
         loc = build_locator(page, {"button": "保存", "full_xpath": "//button"})
         assert loc.tag == "role:button:保存"
+
+    def test_text_filters_visible(self):
+        # 同文案多处存在（折叠菜单隐藏 span + 展开后可见项）：visible 过滤防
+        # .first 命中隐藏实例（exec 1098「任务中心」click 15s 超时实证）
+        page = FakePage()
+        loc = build_locator(page, {"text": "任务中心"})
+        assert loc.tag == "text:任务中心"
+        assert loc.visible_filtered is True
+
+    def test_button_filters_visible(self):
+        page = FakePage()
+        loc = build_locator(page, {"button": "保存"})
+        assert loc.visible_filtered is True
 
     def test_full_xpath_fallback(self):
         page = FakePage()
