@@ -627,11 +627,11 @@ class TestSelectOption:
 
     def test_placselse_switches_to_main_sels(self, rt):
         """筛选格子纠偏（用例 #311 实证）：定位命中 placSelse 字段名切换器
-        （点开是字段列表而非业务选项）→ 自动切到同格子的 mainSels 值下拉"""
+        （点开是字段列表而非业务选项）→ 自动切到同格子的 mainSelse 值下拉"""
         _load(rt, """
         <div class="filter-cell" style="display:flex">
           <div class="el-select placSelse" id="field-sel"><input placeholder="政策类型"></div>
-          <div class="el-select mainSels" id="val-sel"><input placeholder=""></div>
+          <div class="el-select mainSelse" id="val-sel"><input placeholder=""></div>
         </div>
         <div id="field-drop" style="display:none"><ul>
           <li class="el-select-dropdown__item">字段列表A</li></ul></div>

@@ -1037,15 +1037,19 @@ class UiRuntime:
             target.select_option(values, timeout=timeout_ms)
             return {"target": desc, "value": values, "mode": "native"}
         # 筛选格子纠偏（用例 #311 实证）：被测系统筛选区每格 = [placSelse 字段名切换器]
-        # + [mainSels 值下拉]。AI 常把定位录到字段名切换器上（placeholder=字段名），
-        # 点开弹的是字段列表而非业务选项。命中 placSelse 时自动切到同格子的 mainSels
+        # + [mainSelse 值下拉]（类名 mainSelse，值下拉弹出业务选项）。AI 常把定位录到
+        # 字段名切换器上（placeholder=字段名），点开弹的是字段列表而非业务选项。
+        # 命中 placSelse 时自动切到同格子的 mainSelse 值下拉
         cls = target.evaluate("el => el.getAttribute('class') || ''") or ""
         if "placSelse" in cls:
-            main = target.locator("xpath=..").locator(".mainSels").first
-            if main.count() and main.is_visible():
-                target = main
+            # 值下拉是 placSelse 的兄弟节点（同格子），自身带 mainSelse 类
+            main = target.locator(
+                "xpath=following-sibling::*[contains(@class,'mainSelse') or "
+                "contains(@class,'mainSels')][1]")
+            if main.count() and main.first.is_visible():
+                target = main.first
                 desc = f"{desc}（字段名切换器→值下拉）"
-                cls = main.evaluate("el => el.getAttribute('class') || ''") or ""
+                cls = target.evaluate("el => el.getAttribute('class') || ''") or ""
         if "dropdown__item" in cls or "el-select-dropdown" in cls:
             # element 指向选项本身：面板展开时直接点；已收起则点开所属 el-select 触发器再点选项
             if not target.is_visible():
