@@ -386,12 +386,21 @@ def _map_to_platform_case(db, record: models.AiGenerationRecord,
         # 登录页的 goto 混进业务域时也丢弃（已自动登录，goto 登录页会被系统重定向）
         ui_steps = [s for s in ui_steps if not (s.get("action") == "goto"
                     and "/login" in (s.get("url") or "").lower())]
+        if i > 0:  # 非首节点：goto 首页会丢掉前序节点的页面现场，剔除
+            home = ((record.env.base_url if record.env else "") or "").rstrip("/")
+            ui_steps = [s for s in ui_steps if not (
+                s.get("action") == "goto"
+                and (s.get("url") or "").rstrip("/") in (home, home + "/#/"))]
         if not ui_steps:
             continue  # 整节点步骤都被剔除（如仅剩登录动作）则不出节点
         i += 1
         node_id = f"node_{i}"
         first = ui_steps[0] if ui_steps else None
-        if first and first.get("action") != "goto":
+        if first and first.get("action") != "goto" and i == 1:
+            # 仅首节点补 goto 入口：多页面域用例是同一会话内的连续操作，
+            # 后续节点续接执行——每节点 goto 回首页会把前序节点刚完成的
+            # 场景丢掉（用例 #311 实证：node_1 已进订单详情，node_2 又回
+            # 首页，「订单费用」tab 自然找不到）
             ui_steps.insert(0, {"action": "goto",
                                 "url": (record.env.base_url if record.env else "") or "",
                                 "wait_for": "load"})
