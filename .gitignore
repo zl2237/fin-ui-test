@@ -27,7 +27,10 @@ platform/frontend/openapi.json
 
 # ================= 运行产物 =================
 logs/
+report/
 *.log
+# 冒烟脚本记录的用例 id（本地临时状态，防再生）
+_smoke_case_id.txt
 # 文件中心物理存储（内容寻址落盘，路径可被 UPLOAD_ROOT 覆盖）
 platform/backend/uploads/
 # 库数据备份（scripts 备份/数据修复库行备份，含数据勿提交；任意层级同名目录）

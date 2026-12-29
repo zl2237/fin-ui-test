@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from .. import crud, models, path_setup, schemas  # noqa: F401
+from .. import crud, models, schemas
 from ..auth import get_current_user, require_project_manager
 from ..database import get_db
 # 环境里的凭证（数据库密码、登录口令、webhook 等）不回显：下发一律走脱敏副本，
@@ -134,7 +134,7 @@ def test_db(env_id: int, db: Session = Depends(get_db), user: models.User = Depe
         return {"ok": False, "message": "未配置数据库 host，跳过测试"}
 
     try:
-        from db.db_client import DBClient
+        from ..core.legacy.db_client import DBClient
         client = DBClient(
             host=cfg.get("host"),
             port=int(cfg.get("port", 3306)),

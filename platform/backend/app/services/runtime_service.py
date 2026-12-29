@@ -10,9 +10,8 @@ from typing import Any
 
 from jsonpath_ng import parse as jsonpath_parse
 from jsonpath_ng.exceptions import JsonPathParserError
-from utils.http_client import HttpClient
 
-from .. import path_setup  # noqa: F401  确保 utils 可导入
+from ..core.legacy.http_client import HttpClient
 from .token_cache import EnvTokenCache
 
 
@@ -364,7 +363,7 @@ def build_db_client(env):
         return None
     # 延迟导入，避免无 DB 环境启动报错
     try:
-        from db.db_client import DBClient
+        from ..core.legacy.db_client import DBClient
         return DBClient(
             host=cfg.get("host"),
             port=int(cfg.get("port", 3306)),

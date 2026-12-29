@@ -1,8 +1,8 @@
 import requests
 from requests.exceptions import Timeout
 from typing import Dict, Optional, Callable
-from utils.exceptions import HttpStatusError, JsonParseError, AuthError, HttpTimeoutError, BusinessError
-from utils.log_util import get_logger
+from .exceptions import HttpStatusError, JsonParseError, AuthError, HttpTimeoutError, BusinessError
+from .log_util import get_logger
 
 logger = get_logger()
 

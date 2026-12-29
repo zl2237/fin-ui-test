@@ -115,7 +115,7 @@ def _send_wecom(notify_config: dict, title: str, content: str, *, success_event:
     if not success_event and not notify_config.get("enable_on_failure", True):
         print("[通知发送] 跳过：用例失败但 enable_on_failure=False")
         return
-    from utils.wecom_util import WeComRobot
+    from ..core.legacy.wecom_util import WeComRobot
     print(f"[通知发送] 发送企微通知：{title}")
     WeComRobot(webhook).send_markdown(title, content)
 

@@ -1,6 +1,6 @@
 import logging
 from pathlib import Path
-from utils.common_util import LOG_DIR
+from .common_util import LOG_DIR
 
 
 def init_logger(log_file_name: str = "run.log", level=logging.INFO) -> logging.Logger:

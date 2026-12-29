@@ -1,7 +1,7 @@
 import pymysql
 from pymysql.cursors import DictCursor
-from utils.log_util import get_logger
-from utils.exceptions import DBQueryError
+from .exceptions import DBQueryError
+from .log_util import get_logger
 
 logger = get_logger()
 

@@ -13,7 +13,7 @@ from typing import Any
 
 import json
 
-from utils.exceptions import (
+from ..core.legacy.exceptions import (
     AuthError,
     BusinessError,
     HttpStatusError,
@@ -21,10 +21,7 @@ from utils.exceptions import (
     JsonParseError,
 )
 
-from .. import (
-    models,
-    path_setup,  # noqa: F401  确保 utils 可导入（sys.path 指向本仓根）
-)
+from .. import models
 from ..services.file_helpers import resolve_physical_path
 
 

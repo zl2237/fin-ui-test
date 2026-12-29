@@ -2,7 +2,7 @@ import time
 import random
 import string
 import uuid
-from utils.log_util import get_logger
+from .log_util import get_logger
 
 logger = get_logger()
 

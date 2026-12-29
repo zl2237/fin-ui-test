@@ -13,8 +13,7 @@ import uuid as _uuid
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
-from .. import path_setup  # noqa: F401  先把项目根加入 sys.path，再复用现有 utils
-from utils.generator_util import generate_bl_no, generate_invoice_number, generate_unique_id
+from ..core.legacy.generator_util import generate_bl_no, generate_invoice_number, generate_unique_id
 
 # 函数元数据：参数名列表（供前端下拉渲染入参表单与保存校验）
 FUNCTIONS: dict[str, dict[str, Any]] = {

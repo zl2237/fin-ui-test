@@ -1,7 +1,7 @@
 from typing import Any
 
 import requests
-from utils.log_util import get_logger
+from .log_util import get_logger
 
 logger = get_logger()
 
