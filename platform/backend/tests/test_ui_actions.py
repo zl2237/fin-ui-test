@@ -549,7 +549,7 @@ class TestSelectOption:
         facts = rt.run_action({"action": "select_option", "values": ["b"],
                                "element": {"strategy": "css", "value": "#native-sel"}})
         assert facts["value"] == ["b"]
-        assert "mode" not in facts  # 原生路径无 mode 标记
+        assert facts["mode"] == "native"
         assert rt._page.evaluate("document.getElementById('native-sel').value") == "b"
 
     def test_custom_dropdown_fallback(self, rt):
@@ -574,6 +574,34 @@ class TestSelectOption:
         assert facts["mode"] == "option-element"
         assert rt._page.evaluate(
             "document.querySelector('#fake-drop li').dataset.hit") == "1"
+
+    def test_text_candidate_hits_non_dropdown_falls_back(self, rt):
+        """text 候选命中页面上另一处同文案元素（非下拉）：跳过它，回退到 css/xpath
+        候选命中真正的选项——exec 1109 实证：get_by_text("订舱").first 命中
+        禁用的复选框标签，旧实现直接对它 click 等到 15s 超时"""
+        _load(rt, SELECT_DOM + '<label class="el-checkbox"><span class="el-checkbox__label">结算业务</span></label>')
+        facts = rt.run_action({"action": "select_option", "values": ["结算业务"],
+                               "element": {"strategies": {"text": "结算业务",
+                                                          "xpath": "//*[@id='fake-drop']//li"}}})
+        assert facts["mode"] == "option-element"
+        assert rt._page.evaluate(
+            "document.querySelector('#fake-drop li').dataset.hit") == "1"
+
+    def test_option_css_first_instance_wrong_text_falls_back(self, rt):
+        """css .el-select-dropdown__item 的首个实例是别的下拉面板的选项（文本不在
+        目标值内）：跳过它遍历同候选后续实例——先打开的 popper 在 body 里更靠前，
+        盲取 .first 会点错选项"""
+        _load(rt, """
+        <div class="el-select-dropdown" style="display:none">
+          <ul><li class="el-select-dropdown__item">报关</li></ul>
+        </div>""" + SELECT_DOM)
+        facts = rt.run_action({"action": "select_option", "values": ["结算业务"],
+                               "element": {"strategies": {"css": ".el-select-dropdown__item"}}})
+        assert facts["mode"] == "option-element"
+        assert rt._page.evaluate(
+            "document.querySelector('#fake-drop li').dataset.hit") == "1"
+        assert rt._page.evaluate(
+            "document.querySelectorAll('.el-select-dropdown__item')[0].dataset.hit") is None
 
 
 # ---------- click 的 skip_if_visible 状态守卫（exec 1104 实证） ----------
@@ -601,6 +629,15 @@ class TestClickGuard:
                                "skip_if_visible": {"text": "任务中心"}})
         assert "skipped" not in facts
         assert rt._page.evaluate("document.getElementById('menu').style.display") == "block"
+
+    def test_guard_waits_for_late_render(self, rt):
+        """守卫目标延迟渲染（新会话首屏/路由切换）：轮询窗内出现即跳过，
+        不因即时快照 false 误点折叠——exec 1108 实证"""
+        _load(rt, GUARD_DOM)
+        rt._page.evaluate("setTimeout(() => {document.getElementById('menu').style.display='block'}, 800)")
+        facts = rt.run_action({"action": "click", "element": {"strategy": "css", "value": "#hamburger"},
+                               "skip_if_visible": {"text": "任务中心"}})
+        assert facts["skipped"] == "guard-visible"
 
 
 # ---------- 自定义动作（custom） ----------

@@ -914,14 +914,20 @@ class UiRuntime:
         """
         guard = params.get("skip_if_visible")
         if guard:
+            # 守卫值是裸候选字典（{text: ...} / {css: ...}），直走候选构造
+            # （_resolve_element_spec 只认 {strategy,value}/{strategies} 两种形态）。
+            # is_visible 是即时快照：页面动态渲染时（新会话首屏、路由切换后）
+            # 守卫目标可能尚未挂载，快照全 false 会误判「未展开」→ 点击反而折叠
+            # （exec 1108 实证）。给短轮询窗（300ms × 10 次）：窗内可见即跳过，
+            # 窗结束仍不可见才照常点击（真折叠态点击是正确行为）
             try:
-                # 守卫值是裸候选字典（{text: ...} / {css: ...}），直走候选构造
-                # （_resolve_element_spec 只认 {strategy,value}/{strategies} 两种形态）
                 g_strats = {k: (self._evaluate(v) if isinstance(v, str) else v)
                             for k, v in guard.items()}
-                g_first = build_locator_candidates(self._page, g_strats)[0]
-                if g_first.first.is_visible():
-                    return {"target": self._elem_desc_static(params), "skipped": "guard-visible"}
+                g_candidates = build_locator_candidates(self._page, g_strats)
+                for _ in range(10):
+                    if any(c.first.is_visible() for c in g_candidates):
+                        return {"target": self._elem_desc_static(params), "skipped": "guard-visible"}
+                    page.wait_for_timeout(300)
             except Exception:  # noqa: BLE001 守卫探测失败不阻塞，照常点击
                 pass
         locator, desc = self._locator(params)
@@ -965,38 +971,71 @@ class UiRuntime:
         可见性候选链会直接超时（用例 #311「订舱」实证）。"""
         element = params.get("element")
         strategies, desc = self._element_strategies(element)
-        candidates = build_locator_candidates(self._page, strategies)
-        locator = None
-        last_err: Exception | None = None
-        for cand in candidates:
-            try:
-                cand.first.wait_for(state="attached", timeout=timeout_ms)
-                locator = cand.first
-                break
-            except Exception as e:  # noqa: BLE001 单候选超时属正常回退路径
-                last_err = e
-        if locator is None:
-            raise UiActionError(f"定位失败（attached 态候选链全部落空）：{desc}") from last_err
         values = params.get("values") or ([params["value"]] if params.get("value") is not None else [])
         values = [str(self._evaluate(v)) for v in values if str(self._evaluate(v)) != ""]
         if not values:
             return {"target": desc, "skipped": "empty-value"}
-        if locator.evaluate("el => el.tagName.toLowerCase()") == "select":
-            locator.select_option(values, timeout=timeout_ms)
-            return {"target": desc, "value": values}
-        # element 直接指向选项本身（AI 把「点选项」录成 select_option 且元素键
-        # 取的是 .el-select-dropdown__item——用例 #311「订舱」实证）：面板展开时
-        # 直接点；已收起则点开所属 el-select 触发器再点选项
-        cls = locator.evaluate("el => el.className || ''") or ""
+        # 候选链（attached 态逐个探测 + 类名/文本校验）：select_option 的元素有两种合法形态——
+        # ① 触发器（el-select 输入框 / 原生 select）② 选项本身（AI 把「点选项」录成
+        # select_option 且元素键取 .el-select-dropdown__item——用例 #311「订舱」实证）。
+        # 不能复用 _locator 的可见态候选链：选项元素在面板收起后 hidden，可见链必超时。
+        # 也不在首个 attached 候选就停（exec 1109 实证）：text 候选命中了页面上另一处
+        # 同文案的禁用复选框标签；css .el-select-dropdown__item 的首个实例是别的下拉
+        # 面板（先打开的 popper 在 body 里更靠前）的选项——逐候选×逐实例校验，不符换下一个：
+        # - 原生 select → 直接 select_option
+        # - 选项元素（dropdown__item）→ 文本须命中 values，否则换实例/候选
+        # - 触发器（el-select 内部）→ 点开后按 values 点选项
+        candidates = build_locator_candidates(self._page, strategies)
+        target = None
+        last_err: Exception | None = None
+        for cand in candidates:
+            try:
+                cand.first.wait_for(state="attached", timeout=timeout_ms)
+            except Exception as e:  # noqa: BLE001 单候选超时属正常回退路径
+                last_err = e
+                continue
+            count = cand.count()
+            for idx in range(min(count, 20)):  # 上限防极端页面全量遍历
+                item = cand.nth(idx)
+                info = item.evaluate(
+                    "el => ({tag: el.tagName.toLowerCase(), cls: el.getAttribute('class') || '',"
+                    " sel: !!el.closest('.el-select, .el-select-dropdown'),"
+                    " text: (el.textContent || '').trim()})")
+                if info["tag"] == "select":
+                    target = item
+                    break
+                if "dropdown__item" in info["cls"] or "el-select-dropdown" in info["cls"]:
+                    if info["text"] in values:
+                        target = item
+                        break
+                    last_err = UiActionError(
+                        f"候选命中选项「{info['text']}」不在目标值 {values} 内，继续回退")
+                    continue
+                if info["sel"]:
+                    target = item
+                    break
+                last_err = UiActionError(
+                    f"候选命中非下拉元素 <{info['tag']} class='{info['cls']}'>，继续回退")
+            if target is not None:
+                break
+        if target is None:
+            raise UiActionError(
+                f"定位失败（未找到下拉触发器/选项/原生 select）：{desc}") from last_err
+        tag = target.evaluate("el => el.tagName.toLowerCase()")
+        if tag == "select":
+            target.select_option(values, timeout=timeout_ms)
+            return {"target": desc, "value": values, "mode": "native"}
+        cls = target.evaluate("el => el.getAttribute('class') || ''") or ""
         if "dropdown__item" in cls or "el-select-dropdown" in cls:
-            if not locator.is_visible():
+            # element 指向选项本身：面板展开时直接点；已收起则点开所属 el-select 触发器再点选项
+            if not target.is_visible():
                 trigger = page.locator(".el-select").filter(visible=True).first
                 trigger.click(timeout=timeout_ms)
                 page.wait_for_timeout(300)
-            locator.click(timeout=timeout_ms)
+            target.click(timeout=timeout_ms)
             return {"target": desc, "value": values, "mode": "option-element"}
         # 自定义下拉回退：点开触发器 → 按可见文本点选项（visible 过滤防命中隐藏实例）
-        locator.click(timeout=timeout_ms)
+        target.click(timeout=timeout_ms)
         page.wait_for_timeout(300)  # 下拉面板渲染间隙
         for v in values:
             page.get_by_text(v, exact=False).filter(visible=True).first.click(timeout=timeout_ms)
