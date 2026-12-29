@@ -181,19 +181,22 @@ def headed_browser_supported() -> bool:
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
-def build_locator(page, strategies: dict):
-    """按优先级链把 strategies 字典解析为 Playwright locator；无可用策略时抛错。
+def build_locator_candidates(page, strategies: dict) -> list:
+    """strategies → 按优先级排序的 locator 候选列表（执行期逐个 wait_for 回退）。
 
     strategies 兼容两种来源：
     - 元素库 UiElement.strategies / 迁移自 locator JSON 的多策略字段；
     - 内联单策略 {"strategy": "css", "value": "..."}（先行展开为单键字典）。
 
-    候选链逐个探测（2026-12-29 AI 生成用例可执行性改造）：AI 生成/元素库通常给
-    多个候选（text/css/xpath/placeholder），旧实现静态取优先级最高的那个——
+    候选链（2026-12-29 AI 生成用例可执行性改造）：AI 生成/元素库通常给多个
+    候选（text/css/xpath/placeholder），旧实现静态取优先级最高的那个——
     text 排在 css 前，一旦 text 候选在当前页面状态不可见（折叠菜单/未渲染的
-    下拉面板），css/xpath 再准也没机会试（exec 1101「订单费用」tab 实证：
-    text 无可见实例但 css #tab-order_actual_cost 完全可用）。现在每个候选
-    短超时探测「存在且可见」，命中即用；全部落空回退首个候选（保持原报错语义）。
+    下拉面板），css/xpath 再没机会试（exec 1101「订单费用」tab 实证：text 无
+    可见实例但 css #tab-order_actual_cost 完全可用）。
+
+    执行期回退（_locator）：候选按本优先级排序后，逐个给完整超时窗 wait_for
+    可见，等不到换下一个——text 优先（业务锚点，页面改版仍稳），css/xpath
+    兜底（AI 生成的结构链可能失效但常可直接命中）。
     """
     if not isinstance(strategies, dict) or not strategies:
         raise UiActionError("定位配置为空：element 需要 {strategy, value} 或元素库引用")
@@ -207,13 +210,13 @@ def build_locator(page, strategies: dict):
             candidates.append(loc)
     if not candidates:
         raise UiActionError(f"定位配置无可用策略：{sorted(strategies.keys())}")
-    for loc in candidates:
-        try:
-            if loc.first.is_visible():
-                return loc
-        except Exception:  # noqa: BLE001 探测期页面导航/元素撕毁等瞬态，试下一个候选
-            continue
-    return candidates[0]  # 全部落空：回退首个候选，由动作执行期给出原有超时报错
+    return candidates
+
+
+def build_locator(page, strategies: dict):
+    """兼容入口：候选列表取首个（原语义）。新代码用 build_locator_candidates
+    走执行期回退；本函数仅供历史调用方/测试使用。"""
+    return build_locator_candidates(page, strategies)[0]
 
 
 def _build_single_strategy(page, key: str, val: str, strategies: dict):
@@ -679,9 +682,18 @@ class UiRuntime:
             desc = str(strategies)
         # 定位值里的 ${变量} 求值（变量池/数据行）
         strategies = {k: (self._evaluate(v) if isinstance(v, str) else v) for k, v in strategies.items()}
-        locator = build_locator(self._page, strategies)
-        # 多匹配时取第一个（宽松策略），避免 strict mode 直接报错
-        return locator.first, desc
+        candidates = build_locator_candidates(self._page, strategies)
+        # 候选链执行期回退：逐个给完整超时窗等可见，等不到换下一个候选；
+        # 全部落空抛候选级错误（挂原生超时因，报告可见每个候选都等不到）
+        budget = self._timeout_ms(params)
+        last_err: Exception | None = None
+        for loc in candidates:
+            try:
+                loc.first.wait_for(state="visible", timeout=budget)
+                return loc.first, desc
+            except Exception as e:  # noqa: BLE001 单候选超时属正常回退路径
+                last_err = e
+        raise UiActionError(f"定位失败（{budget}ms 内候选链全部落空）：{desc}") from last_err
 
     def _element_text(self, locator) -> str | None:
         try:
