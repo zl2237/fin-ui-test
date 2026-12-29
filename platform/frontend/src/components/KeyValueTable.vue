@@ -8,7 +8,18 @@
       </el-table-column>
       <el-table-column label="Value" min-width="240">
         <template #default="{ row }">
+          <!-- 密码类键（后端下发 ****** 占位）用密码框：值不明文回显，改值才真正覆盖 -->
           <el-input
+            v-if="isSecretKey(row.key)"
+            v-model="row.value"
+            size="small"
+            type="password"
+            show-password
+            autocomplete="new-password"
+            :placeholder="valuePlaceholder"
+          />
+          <el-input
+            v-else
             v-model="row.value"
             size="small"
             :type="valueType === 'textarea' ? 'textarea' : 'text'"
@@ -59,6 +70,12 @@ function isDupKey(key: string) {
 }
 function dupRowClass({ row }: { row: KVRow }) {
   return isDupKey(row.key) ? 'kv-dup-row' : ''
+}
+
+// 与后端 environment_secrets 的键名规则一致：密码/密钥类字段用密码框展示
+const SECRET_KEY_RE = /pass|pwd|secret|credential|token|auth[_-]?code|access[_-]?key|api[_-]?key|webhook/i
+function isSecretKey(key: string) {
+  return SECRET_KEY_RE.test(key)
 }
 
 /** 双向绑定：Record <-> 可编辑行（defineModel，Vue 3.4+） */

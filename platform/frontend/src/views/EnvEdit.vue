@@ -267,8 +267,12 @@
         <div class="card-section">
           <div class="section-head"><span class="title">通知配置</span><span class="sub">用例单条与方案聚合通知共用本配置</span></div>
           <div class="form-grid">
-            <el-form-item label="企微机器人 Webhook" class="col-2">
-              <el-input v-model="formData.notify_config.wecom_webhook" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx" />
+            <el-form-item class="col-2">
+              <template #label>
+                企微机器人 Webhook
+                <el-tooltip content="已保存的地址以 ****** 显示；保持不动即沿用原值，需要更换时直接粘贴新地址覆盖" placement="top"><el-icon class="lbl-help"><QuestionFilled /></el-icon></el-tooltip>
+              </template>
+              <el-input v-model="formData.notify_config.wecom_webhook" type="password" show-password placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx" />
             </el-form-item>
             <el-form-item label="企微·失败时通知">
               <el-switch v-model="formData.notify_config.enable_on_failure" />
@@ -623,6 +627,7 @@ async function onSave() {
         db_config: formData.db_config,
         login_config: formData.login_config,
         notify_config: {
+          // ****** 是后端下发的密钥占位：未修改时提交原占位，后端按原路径还原库中值
           wecom_webhook: formData.notify_config.wecom_webhook.trim(),
           enable_on_failure: formData.notify_config.enable_on_failure,
           enable_on_success: formData.notify_config.enable_on_success,
