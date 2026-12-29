@@ -78,8 +78,9 @@ def run_plan(db: Session, plan: models.ExecutionPlan, user_id: int, *,
         check_import_size(excel_content)
         expansions = plan_excel_expansions(db, plan, excel_filename, excel_content)
         if not expansions:
-            raise ValueError("Excel 内容与方案成员用例均不匹配"
-                             "（worksheet 名须为成员用例名，请用数据集页导出的文件填写）")
+            raise ValueError("Excel 内容与方案成员均不匹配"
+                             "（worksheet 名须为成员用例名或其绑定数据集的 sheet 名，"
+                             "建议直接上传数据集页导出的文件）")
 
     # 阶段 1：全量预检（只读）——任何失败在产生记录前抛出
     for item in items:

@@ -42,22 +42,23 @@ class TestExport:
         wb = _load(dxl.export_dataset_excel(_fake_db(), ds))
         assert wb.sheetnames == ["提单", "舱单"]
         ws = wb["提单"]
-        assert [c.value for c in ws[1]] == ["字段", "值", "说明"]
+        # 说明列固定首列（与 API 平台一致）
+        assert [c.value for c in ws[1]] == ["说明", "字段", "值"]
         # field_order 引导键序（count 在前），nodes 不进网格
-        assert [ws.cell(r, 1).value for r in (2, 3)] == ["count", "bl_no"]
-        assert [ws.cell(r, 2).value for r in (2, 3)] == [2, "ABC"]
-        assert ws.cell(3, 3).value == "提单号"
+        assert [ws.cell(r, 2).value for r in (2, 3)] == ["count", "bl_no"]
+        assert [ws.cell(r, 3).value for r in (2, 3)] == [2, "ABC"]
+        assert ws.cell(3, 1).value == "提单号"
 
     def test_selected_filters_fields_per_sheet(self):
         ds = _ds([_row(1, "提单", {"a": 1, "b": 2})])
         wb = _load(dxl.export_dataset_excel(_fake_db(), ds, selected={"提单": ["b"]}))
         ws = wb["提单"]
-        assert [ws.cell(2, 1).value, ws.cell(2, 2).value] == ["b", 2]
+        assert [ws.cell(2, 2).value, ws.cell(2, 3).value] == ["b", 2]
 
     def test_non_scalar_value_json_serialized(self):
         ds = _ds([_row(1, "S", {"cfg": {"k": 1}})])
         wb = _load(dxl.export_dataset_excel(_fake_db(), ds))
-        assert wb["S"].cell(2, 2).value == '{"k": 1}'
+        assert wb["S"].cell(2, 3).value == '{"k": 1}'
 
     def test_duplicate_labels_get_suffix(self):
         ds = _ds([_row(1, "场景", {"a": 1}), _row(2, "场景", {"a": 2})])
@@ -213,5 +214,26 @@ class TestPlanExpansions:
                           side_effect=lambda db, cid: SimpleNamespace(
                               id=cid, name="下单用例", project_id=1)), \
              patch.object(dxl.crud, "list_bound_datasets", return_value=[]):
-            with pytest.raises(ValueError, match="多个同名用例成员"):
+            with pytest.raises(ValueError, match="多个成员"):
                 dxl.plan_excel_expansions(_fake_db(), plan, "x.xlsx", content)
+
+    def test_matched_by_bound_dataset_sheet_name(self):
+        """数据集页导出文件直接上传：worksheet 名 = sheet 名（非用例名）也能命中"""
+        content = self._plan_bytes("提单", [
+            ["说明", "字段", "值", "数据2"],
+            ["提单号", "bl_no", "ABC", "DEF"],
+        ])
+        case = SimpleNamespace(id=9, name="下单用例", project_id=1)
+        base = _ds([_row(1, "提单", {"bl_no": "OLD", "memo": "M"})])
+        plan = SimpleNamespace(items=[SimpleNamespace(case_id=9, sort_order=1)])
+        with patch.object(dxl.crud, "get_testcase", return_value=case), \
+             patch.object(dxl.crud, "list_bound_datasets", return_value=[base]):
+            expansions = dxl.plan_excel_expansions(_fake_db(), plan, "现场.xlsx", content)
+        assert list(expansions) == [9]
+        items = expansions[9]
+        assert len(items) == 2
+        # 新列序（说明首列）解析正确 + 底版同名 sheet 值打底
+        assert items[0]["row"]["data"]["bl_no"] == "ABC"
+        assert items[0]["row"]["data"]["memo"] == "M"
+        assert items[1]["row"]["data"]["bl_no"] == "DEF"
+        assert [s["label"] for s in items[0]["sheets"]] == ["提单"]

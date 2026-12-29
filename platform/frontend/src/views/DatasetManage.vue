@@ -91,16 +91,25 @@
                 <el-button v-if="!current.bound" size="small" type="success" plain
                            @click="bindDataset(current)">加入绑定</el-button>
                 <el-button v-else size="small" plain @click="bindDataset(current)">取消绑定</el-button>
-                <el-tooltip content="每个 sheet 行一个 worksheet（字段|值|说明），往右加列即可多套录入" placement="top">
-                  <el-button size="small" @click="openExportExcel">导出 Excel</el-button>
+                <el-tooltip content="每个 sheet 行一个 worksheet（说明|字段|值），往右加列即可多套录入" placement="top">
+                  <el-button size="small" type="primary" plain @click="openExportExcel">导出 Excel</el-button>
                 </el-tooltip>
-                <el-tooltip content="每个数据列生成一个数据集（文件名-1/2…），以第一个绑定数据集为底版并自动绑定" placement="top">
-                  <el-button size="small" @click="triggerImportExcel">导入 Excel</el-button>
-                </el-tooltip>
-                <el-button size="small" @click="copyDataset">复制</el-button>
-                <el-button size="small" @click="importVisible = true">批量导入</el-button>
-                <el-button size="small" @click="renameDataset">改名</el-button>
-                <el-button size="small" type="danger" link @click="removeDataset">删除</el-button>
+                <el-dropdown trigger="click" @command="onMoreAction">
+                  <el-button size="small">
+                    更多<el-icon class="more-arrow"><ArrowDown /></el-icon>
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="import">导入 Excel</el-dropdown-item>
+                      <el-dropdown-item command="batch-import">批量导入（粘贴）</el-dropdown-item>
+                      <el-dropdown-item command="copy">复制数据集</el-dropdown-item>
+                      <el-dropdown-item command="rename">改名</el-dropdown-item>
+                      <el-dropdown-item command="delete" divided>
+                        <span class="danger-item">删除</span>
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
               </div>
             </div>
 
@@ -151,7 +160,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CaretRight, Document, Plus, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowDown, CaretRight, Document, Plus, WarningFilled } from '@element-plus/icons-vue'
 import { caseApi, caseGroupApi, datasetApi, type CaseGroup, type DataSetManage, type TestCase } from '@/api'
 import { useGroupTree, type GroupTreeNode } from '@/composables/useGroupTree'
 import { useAppStore } from '@/stores'
@@ -560,6 +569,15 @@ function triggerImportExcel() {
   excelInput.value?.click()
 }
 
+/** 「更多」下拉动作分发：低频操作收进菜单，主区只留绑定/导出两个主按钮 */
+function onMoreAction(cmd: string) {
+  if (cmd === 'import') triggerImportExcel()
+  else if (cmd === 'batch-import') importVisible.value = true
+  else if (cmd === 'copy') copyDataset()
+  else if (cmd === 'rename') renameDataset()
+  else if (cmd === 'delete') removeDataset()
+}
+
 async function onImportExcel(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
@@ -703,6 +721,8 @@ watch(() => store.currentProjectId, () => {
   display: flex;
   gap: 4px;
 }
+.more-arrow { margin-left: 4px; font-size: 12px; }
+.danger-item { color: var(--el-color-danger); }
 /* 高度链闭环：.page 定高（全站列表页同款）→ group-layout/group-main 限高，
    行编辑区在自身内部滚动（DatasetSheetsEditor 自带 flex:1 + overflow），
    顶部数据集切换条与 main-head 常驻不随行滚动滚走 */

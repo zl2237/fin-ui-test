@@ -5,7 +5,8 @@ ${} 命名空间）, data 平铺字段→值, field_desc, field_order}，无节�
 Excel 格式相应重设计（与 API 平台「每节点一 sheet」同构为「每 sheet 行一 worksheet」）：
 
 文件格式（每个 DataSetRow 一个 worksheet，sheet 名 = row.label，同名加 -2/-3 后缀）：
-- 表头行：字段 | 值 | 说明（说明列 = field_desc；列按表头名定位，兼容变体）
+- 表头行：说明 | 字段 | 值（说明列固定首列，与 API 平台一致；列按表头名定位，兼容旧版
+  字段|值|说明 导出的文件）
 - 「值」列 = 第一套数据（数据集现值），往右每列再加一套（每列一笔导入）
 - "nodes" 键为 API 节点入参配置源（UI 用例不可引用），不进 Excel
 - 非标量值导出为 JSON 字符串；导入单元格值统一转文本（UI 步骤 ${} 引用一律拼串，
@@ -15,7 +16,8 @@ Excel 格式相应重设计（与 API 平台「每节点一 sheet」同构为「
 同名 sheet 的 data 用「底版值 + Excel 覆盖」合并、field_desc 继承；底版有而文件里
 没有的 sheet 原样保留。创建后自动绑定为用例执行集（整组替换）。
 
-方案现场执行：worksheet 名按成员用例名匹配（同名成员歧义报错，未匹配的 worksheet
+方案现场执行：worksheet 名按成员绑定数据集的 sheet 名匹配（数据集页导出文件直接
+上传即命中），fallback 按成员用例名匹配（同名成员歧义报错，未匹配的 worksheet
 忽略），匹配到的成员每套数据（每个数据列）展开一条记录（run_count 不叠加），
 sheets = 底版全 sheet（同名 sheet 的 data 换成本套合并值）——${其他sheet.字段} 引用
 照常可用。
@@ -109,8 +111,9 @@ def _cell_text(v: Any) -> Any:
 
 def export_dataset_excel(db: Session, ds: models.DataSet,
                          selected: dict[str, list[str]] | None = None) -> bytes:
-    """数据集 → Excel（每个 sheet 行一个 worksheet：字段 | 值 | 说明，可自选导出字段）。
+    """数据集 → Excel（每个 sheet 行一个 worksheet：说明 | 字段 | 值，可自选导出字段）。
 
+    列序与 API 平台一致：说明固定首列（解析按表头名定位列，新旧格式都兼容）。
     selected = {"sheet名": [字段, ...]}：提供时只导出勾选的字段（按 label 匹配行）；
     缺省 = 全部平铺字段。往右加「数据2」列即可多套录入（每列导入为一个新数据集）。"""
     rows = sorted(ds.rows or [], key=lambda r: r.row_index)
@@ -128,20 +131,20 @@ def export_dataset_excel(db: Session, ds: models.DataSet,
             continue  # 勾选清单里该 sheet 无一字段：不生成空 worksheet
         ws = wb.create_sheet(name)
         desc = r.field_desc or {}
-        ws.append([_HEADER_FIELD, "值", _HEADER_DESC])
+        ws.append([_HEADER_DESC, _HEADER_FIELD, "值"])
         head_font, fill = Font(bold=True), PatternFill("solid", fgColor="F2F3F5")
         for col in range(1, 4):
             c = ws.cell(row=1, column=col)
             c.font, c.fill = head_font, fill
-        ws.column_dimensions["A"].width = 28
-        ws.column_dimensions["B"].width = 34
-        ws.column_dimensions["C"].width = 30
+        ws.column_dimensions["A"].width = 30
+        ws.column_dimensions["B"].width = 28
+        ws.column_dimensions["C"].width = 34
         for f in fields:
-            ws.append([f, _cell_text((r.data or {}).get(f)), desc.get(f) or None])
+            ws.append([desc.get(f) or None, f, _cell_text((r.data or {}).get(f))])
         wrote_any = True
     if not wrote_any:
         ws = wb.create_sheet("数据集")
-        ws.append([_HEADER_FIELD, "值", _HEADER_DESC])
+        ws.append([_HEADER_DESC, _HEADER_FIELD, "值"])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -310,48 +313,61 @@ def plan_excel_expansions(db: Session, plan, filename: str | None,
     （dataset_id=None 溯源、row.data = 底版+Excel 覆盖、label 标明第几套、
     sheets = 底版全 sheet 同名替换——${其他sheet.字段} 引用照常可用）。
 
-    worksheet 名按成员用例名匹配；同名 worksheet 命中多个成员 → ValueError（歧义，
-    请重命名用例区分）；未匹配的 worksheet 忽略，无任何匹配由 run_plan 报错。
+    worksheet 名匹配成员：优先按成员绑定数据集的 sheet 名（数据集页导出的文件
+    直接上传即命中）；无 sheet 命中时按成员用例名匹配（手工按用例命名的文件）。
+    同名 worksheet 命中多个成员 → ValueError（歧义，请重命名用例区分）；
+    未匹配的 worksheet 忽略，无任何匹配由 run_plan 报错。
     """
     sheets = _read_sheets(content)
     if not sheets:
         raise ValueError("Excel 中没有可识别的数据 sheet")
     stem = _import_stem(filename, 99)[:40]
-    members: dict[str, list] = {}
+    # 成员索引：sheet 名 → 成员用例（经各自绑定数据集）；用例名 → 成员用例
+    by_sheet: dict[str, list] = {}
+    by_case_name: dict[str, list] = {}
     for item in sorted(plan.items, key=lambda x: x.sort_order):
         case = crud.get_testcase(db, item.case_id)
-        if case is not None:
-            members.setdefault(case.name, []).append(case)
+        if case is None:
+            continue
+        by_case_name.setdefault(case.name, []).append(case)
+        for b in crud.list_bound_datasets(db, case.id):
+            for r in sorted(b.rows or [], key=lambda x: x.row_index):
+                label = r.label or f"Sheet{r.row_index}"
+                by_sheet.setdefault(label, []).append(case)
     expansions: dict[int, list[dict]] = {}
     for ws_name, sheet in sheets.items():
-        hits = members.get(ws_name, [])
+        # 优先 sheet 名匹配（导出文件直接上传）；fallback 用例名匹配（手工命名文件）
+        hits = by_sheet.get(ws_name) or by_case_name.get(ws_name) or []
         if not hits:
             continue
-        uniq = {c.id: c for c in hits}  # 同一用例被加为多个成员：按一个成员处理
+        uniq = {c.id: c for c in hits}
         if len(uniq) > 1:
-            raise ValueError(f"sheet「{ws_name}」同时匹配到方案里的多个同名用例成员，"
-                             "无法判定归属，请重命名用例后重试")
+            raise ValueError(f"sheet「{ws_name}」同时匹配到方案里的多个成员"
+                             f"（{ '、'.join(sorted({c.name for c in hits})) }），"
+                             "无法判定归属，请重命名用例或数据集 sheet 后重试")
         case = next(iter(uniq.values()))
         bounds = crud.list_bound_datasets(db, case.id)
         base_ds = bounds[0] if bounds else None
         base_sheets: list[dict] = ([{"label": r.label or f"Sheet{r.row_index}", "data": dict(r.data or {})}
                         for r in sorted(base_ds.rows or [], key=lambda x: x.row_index)]
                        if base_ds else [])
+        # worksheet 名还原回底版 sheet label（导出时超长/非法字符名被截断，-k 后缀同名第 k 个）
+        sheet_label = _restore_label(ws_name, [s["label"] for s in base_sheets]) if base_sheets else ws_name
         items: list[dict] = []
         for k in range(len(sheet["sets"])):
             excel_data = {f: _norm_cell(v) for f, v in sheet["sets"][k].items()}
             merged = dict(excel_data)
             if base_ds is not None:
-                base_same = next((s for s in base_sheets if s["label"] == ws_name), None)
+                base_same = next((s for s in base_sheets if s["label"] == sheet_label), None)
                 if base_same is not None:
                     merged = {**{kk: vv for kk, vv in base_same["data"].items() if kk != _NODES_KEY},
                               **excel_data}
             sheets_payload = [dict(s) for s in base_sheets]
-            hit = next((s for s in sheets_payload if s["label"] == ws_name), None)
+            hit = next((s for s in sheets_payload if s["label"] == sheet_label), None)
             if hit is not None:
                 hit["data"] = merged
             else:
-                sheets_payload.append({"label": ws_name, "data": dict(merged)})
+                sheets_payload.append({"label": sheet_label, "data": dict(merged)})
             items.append({"dataset_id": None,
                           "row": {"row_index": 1, "data": dict(merged),
                                   "label": f"{stem}-第{k + 1}套"},
