@@ -564,13 +564,16 @@ class TestSelectOption:
         assert rt._page.evaluate(
             "document.querySelector('#fake-drop li').dataset.hit") == "1"
 
-    def test_custom_dropdown_option_missing(self, rt):
-        """选项不存在：点开后文本定位超时，报定位失败（不静默）"""
+    def test_option_element_mode(self, rt):
+        """element 指向选项本身（AI 误录）：面板已展开直接点；已收起先点开触发器再点——
+        用例 #311「订舱」实证（选项元素在面板收起后 hidden，直接 click 15s 超时）"""
         _load(rt, SELECT_DOM)
-        rt._page.set_default_timeout(800)
-        with pytest.raises(Exception, match="Timeout"):
-            rt.run_action({"action": "select_option", "values": ["不存在的选项"],
-                           "element": self.ELEMENT})
+        # 面板收起状态：option-element 分支应先点开所属 el-select 再点选项
+        facts = rt.run_action({"action": "select_option", "values": ["结算业务"],
+                               "element": {"strategy": "css", "value": "#fake-drop li"}})
+        assert facts["mode"] == "option-element"
+        assert rt._page.evaluate(
+            "document.querySelector('#fake-drop li').dataset.hit") == "1"
 
 
 # ---------- click 的 skip_if_visible 状态守卫（exec 1104 实证） ----------

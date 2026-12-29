@@ -666,12 +666,9 @@ class UiRuntime:
         return str(el)
 
     # ---------- 元素定位 ----------
-    def _locator(self, params: dict):
-        """element 配置 → locator。优先元素库引用（element_id），其次内联配置。
-        定位值支持 ${变量} 求值（如行内按钮按 ${bl_no} 锁定所在行）。
-        元素库引用与节点页面域（self._node_scope，编排改造 2026-10-28）不符即
-        报错——保存期强校验的运行期防御，防绕过保存口写库。"""
-        element = params.get("element")
+    def _element_strategies(self, element) -> tuple[dict, str]:
+        """element 配置 → (strategies, desc)。元素库引用优先，其次内联配置；
+        ${变量} 已求值。元素库引用与节点页面域不符即报错（运行期防御）。"""
         element_id = element.get("element_id") if isinstance(element, dict) else None
         if element_id:
             from .. import models
@@ -687,8 +684,13 @@ class UiRuntime:
         else:
             strategies = _resolve_element_spec(self._page, element)
             desc = str(strategies)
-        # 定位值里的 ${变量} 求值（变量池/数据行）
         strategies = {k: (self._evaluate(v) if isinstance(v, str) else v) for k, v in strategies.items()}
+        return strategies, desc
+
+    def _locator(self, params: dict):
+        """element 配置 → locator。优先元素库引用（element_id），其次内联配置。
+        定位值支持 ${变量} 求值（如行内按钮按 ${bl_no} 锁定所在行）。"""
+        strategies, desc = self._element_strategies(params.get("element"))
         candidates = build_locator_candidates(self._page, strategies)
         # 候选链执行期回退：逐个给完整超时窗等可见，等不到换下一个候选；
         # 全部落空抛候选级错误（挂原生超时因，报告可见每个候选都等不到）
@@ -957,8 +959,24 @@ class UiRuntime:
         """原生 <select> 走 Playwright select_option；自定义下拉（Element Plus 的
         el-select 非 select 元素）回退「点开触发器 → 点选项文本」。AI 探索时的真实
         操作就是点开再点选项，录成 select_option 后执行器对非 select 元素调
-        select_option 报 Element is not a <select>（exec 1099「结算业务」实证）。"""
-        locator, desc = self._locator(params)
+        select_option 报 Element is not a <select>（exec 1099「结算业务」实证）。
+
+        定位用 attached 态（非可见态）：选项元素在下拉面板收起后是 hidden 的，
+        可见性候选链会直接超时（用例 #311「订舱」实证）。"""
+        element = params.get("element")
+        strategies, desc = self._element_strategies(element)
+        candidates = build_locator_candidates(self._page, strategies)
+        locator = None
+        last_err: Exception | None = None
+        for cand in candidates:
+            try:
+                cand.first.wait_for(state="attached", timeout=timeout_ms)
+                locator = cand.first
+                break
+            except Exception as e:  # noqa: BLE001 单候选超时属正常回退路径
+                last_err = e
+        if locator is None:
+            raise UiActionError(f"定位失败（attached 态候选链全部落空）：{desc}") from last_err
         values = params.get("values") or ([params["value"]] if params.get("value") is not None else [])
         values = [str(self._evaluate(v)) for v in values if str(self._evaluate(v)) != ""]
         if not values:
@@ -966,6 +984,17 @@ class UiRuntime:
         if locator.evaluate("el => el.tagName.toLowerCase()") == "select":
             locator.select_option(values, timeout=timeout_ms)
             return {"target": desc, "value": values}
+        # element 直接指向选项本身（AI 把「点选项」录成 select_option 且元素键
+        # 取的是 .el-select-dropdown__item——用例 #311「订舱」实证）：面板展开时
+        # 直接点；已收起则点开所属 el-select 触发器再点选项
+        cls = locator.evaluate("el => el.className || ''") or ""
+        if "dropdown__item" in cls or "el-select-dropdown" in cls:
+            if not locator.is_visible():
+                trigger = page.locator(".el-select").filter(visible=True).first
+                trigger.click(timeout=timeout_ms)
+                page.wait_for_timeout(300)
+            locator.click(timeout=timeout_ms)
+            return {"target": desc, "value": values, "mode": "option-element"}
         # 自定义下拉回退：点开触发器 → 按可见文本点选项（visible 过滤防命中隐藏实例）
         locator.click(timeout=timeout_ms)
         page.wait_for_timeout(300)  # 下拉面板渲染间隙

@@ -54,7 +54,9 @@ PROMPT_TEMPLATE = """你是资深 UI 自动化测试工程师。请操控浏览�
 6. 输入内容属于测试数据（用户名/密码/检索词/表单字段）的 fill 步骤：必须填 data_field
    （snake_case 字段名），真实示例值放 dataset_fields，step 的 value 留空；
    固定流程值（如点"提交"按钮）不需要 data_field。
-7. goto 步骤给完整 URL；wait 用于页面加载等待（value=毫秒数）；select_option 给 values 列表。
+7. goto 步骤给完整 URL；wait 用于页面加载等待（value=毫秒数）；select_option 给 values 列表，
+   且 element 必须指向**下拉触发器**（el-select 的输入框/占位元素），**不要**指向展开后的
+   选项元素——执行器会自动点开触发器再按 values 点选项（选项元素在面板收起后不可点）。
 8. page_scope 按业务页面划分（如 login / dashboard / order_list），并在 scopes 里给中文名。
 9. 所有 description/说明用中文；case_name 以「{case_name_hint}」开头命名。
 10. 不要虚构你没有在页面上真实操作过的元素；定位候选必须是你在页面上验证可用的。
