@@ -937,6 +937,17 @@ class UiRuntime:
             locator.evaluate("el=>el.click()")
             return {"target": desc, "via": "js"}
         locator.click(timeout=timeout_ms, force=bool(params.get("force", False)))
+        # 点击结果校验（守卫闭环，exec 1112 实证）：带守卫的点击是「展开」语义，
+        # 点完目标仍不可见 = 新会话初始状态与探索时相反、这一下把菜单折叠了。
+        # 再点一次恢复展开（toggle 语义），仍不可见才交给后续步骤报错
+        if guard:
+            try:
+                page.wait_for_timeout(500)
+                if not any(c.first.is_visible() for c in g_candidates):
+                    locator.click(timeout=timeout_ms)
+                    page.wait_for_timeout(300)
+            except Exception:  # noqa: BLE001 恢复失败不阻塞，交给后续步骤报错
+                pass
         return {"target": desc, "text": self._element_text(locator)}
 
     def _do_fill(self, page, params, timeout_ms):
@@ -1025,7 +1036,16 @@ class UiRuntime:
         if tag == "select":
             target.select_option(values, timeout=timeout_ms)
             return {"target": desc, "value": values, "mode": "native"}
+        # 筛选格子纠偏（用例 #311 实证）：被测系统筛选区每格 = [placSelse 字段名切换器]
+        # + [mainSels 值下拉]。AI 常把定位录到字段名切换器上（placeholder=字段名），
+        # 点开弹的是字段列表而非业务选项。命中 placSelse 时自动切到同格子的 mainSels
         cls = target.evaluate("el => el.getAttribute('class') || ''") or ""
+        if "placSelse" in cls:
+            main = target.locator("xpath=..").locator(".mainSels").first
+            if main.count() and main.is_visible():
+                target = main
+                desc = f"{desc}（字段名切换器→值下拉）"
+                cls = main.evaluate("el => el.getAttribute('class') || ''") or ""
         if "dropdown__item" in cls or "el-select-dropdown" in cls:
             # element 指向选项本身：面板展开时直接点；已收起则点开所属 el-select 触发器再点选项
             if not target.is_visible():

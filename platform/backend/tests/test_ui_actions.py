@@ -625,6 +625,32 @@ class TestSelectOption:
         assert rt._page.evaluate(
             "document.querySelector('#dlg .el-select-dropdown__item').dataset.hit") == "1"
 
+    def test_placselse_switches_to_main_sels(self, rt):
+        """筛选格子纠偏（用例 #311 实证）：定位命中 placSelse 字段名切换器
+        （点开是字段列表而非业务选项）→ 自动切到同格子的 mainSels 值下拉"""
+        _load(rt, """
+        <div class="filter-cell" style="display:flex">
+          <div class="el-select placSelse" id="field-sel"><input placeholder="政策类型"></div>
+          <div class="el-select mainSels" id="val-sel"><input placeholder=""></div>
+        </div>
+        <div id="field-drop" style="display:none"><ul>
+          <li class="el-select-dropdown__item">字段列表A</li></ul></div>
+        <div id="val-drop" style="display:none"><ul>
+          <li class="el-select-dropdown__item" onclick="this.dataset.hit=1">结算业务</li></ul></div>
+        <script>
+          document.getElementById('field-sel').addEventListener('click', () => {
+            document.getElementById('field-drop').style.display = 'block';
+          });
+          document.getElementById('val-sel').addEventListener('click', () => {
+            document.getElementById('val-drop').style.display = 'block';
+          });
+        </script>""")
+        facts = rt.run_action({"action": "select_option", "values": ["结算业务"],
+                               "element": {"strategy": "css", "value": "#field-sel"}})
+        assert "字段名切换器" in facts["target"]
+        assert rt._page.evaluate(
+            "document.querySelector('#val-drop li').dataset.hit") == "1"
+
 
 # ---------- click 的 skip_if_visible 状态守卫（exec 1104 实证） ----------
 
@@ -660,6 +686,26 @@ class TestClickGuard:
         facts = rt.run_action({"action": "click", "element": {"strategy": "css", "value": "#hamburger"},
                                "skip_if_visible": {"text": "任务中心"}})
         assert facts["skipped"] == "guard-visible"
+
+    def test_guard_recovers_when_click_collapses(self, rt):
+        """点击结果校验（守卫闭环）：点了展开按钮后目标仍不可见 = 这一下把菜单
+        折叠了（新会话初始状态与探索时相反），自动再点一次恢复展开——exec 1112 实证"""
+        _load(rt, GUARD_DOM)
+        # 模拟「点一下反而折叠」：首次点击不显示菜单（等于折叠了已展开的），
+        # 第二次点击才显示——执行器应校验后发现目标仍不可见并再点一次
+        rt._page.evaluate("""
+          window.__clicks = 0;
+          document.getElementById('hamburger').onclick = () => {
+            window.__clicks++;
+            if (window.__clicks >= 2) {
+              document.getElementById('menu').style.display = 'block';
+            }
+          };
+        """)
+        rt.run_action({"action": "click", "element": {"strategy": "css", "value": "#hamburger"},
+                       "skip_if_visible": {"text": "任务中心"}})
+        assert rt._page.evaluate("window.__clicks") == 2
+        assert rt._page.evaluate("document.getElementById('menu').style.display") == "block"
 
 
 # ---------- 自定义动作（custom） ----------
