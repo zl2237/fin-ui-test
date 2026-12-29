@@ -252,6 +252,14 @@
               </template>
               <el-input-number v-model="browserCfg.slow_mo_ms" :min="0" :max="3000" :step="50" controls-position="right" />
             </el-form-item>
+            <el-form-item class="col-2">
+              <template #label>
+                UI 会话 Cookie 名
+                <el-tooltip content="把环境登录 token 写入该名称的 Cookie，UI 执行免表单登录直接进业务页（单会话系统防互踢）；token 失效被踢到登录页时自动重登恢复。留空 = 不注入，浏览器以未登录状态打开（用例需自行处理登录）" placement="top"><el-icon class="lbl-help"><QuestionFilled /></el-icon></el-tooltip>
+              </template>
+              <el-input v-model="browserCfg.inject_token_cookie" clearable
+                        placeholder="留空不注入；如 Admin-Token（与登录接口返回的 token 写入的 Cookie 同名）" />
+            </el-form-item>
           </div>
         </div>
 
@@ -469,6 +477,7 @@ const browserCfg = reactive({
   screenshot: 'on_failure',
   trace: 'off',
   slow_mo_ms: 0,
+  inject_token_cookie: '',
 })
 
 // 有头模式可用性：线上 Linux 无图形服务（DISPLAY/WAYLAND_DISPLAY 缺失）时
@@ -557,6 +566,7 @@ async function loadEnv() {
   browserCfg.screenshot = bc.screenshot || 'on_failure'
   browserCfg.trace = bc.trace || 'off'
   browserCfg.slow_mo_ms = bc.slow_mo_ms || 0
+  browserCfg.inject_token_cookie = bc.inject_token_cookie || ''
   // watch(formData) 是异步触发的，会在下一个 tick 把 dirty 设为 true；
   // 这里用 nextTick 等待 watch 触发后再重置，避免误判"有未保存改动"
   await nextTick()
@@ -638,6 +648,8 @@ async function onSave() {
           screenshot: browserCfg.screenshot,
           trace: browserCfg.trace,
           slow_mo_ms: browserCfg.slow_mo_ms,
+          // 空串 = 关闭注入（置空比删键直观；后端按 falsy 判定）
+          inject_token_cookie: browserCfg.inject_token_cookie.trim(),
         },
       }
       if (isEdit.value) {
