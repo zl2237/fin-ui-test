@@ -1188,6 +1188,9 @@ class AiGenerationCreateIn(BaseModel):
     task: str = Field(min_length=2, max_length=2000, description="自然语言测试任务，可含登录账号等敏感信息")
     env_id: int = Field(description="探索入口环境（取 base_url 作为首页）")
     case_name: str | None = Field(default=None, max_length=200, description="可选：指定生成用例名（缺省由 Agent 命名）")
+    mode: str = Field(default="explore", description="生成模式：explore 浏览器探索（默认）/ codegen 脚本转化")
+    script: str | None = Field(default=None, max_length=200_000,
+                               description="codegen 模式：playwright codegen 录制的 py 脚本全文")
 
 
 class AiGenerationOut(ORMBase):
@@ -1195,6 +1198,7 @@ class AiGenerationOut(ORMBase):
     id: int
     project_id: int
     env_id: int | None = None
+    mode: str = "explore"
     status: str
     task: str
     case_name: str | None = None

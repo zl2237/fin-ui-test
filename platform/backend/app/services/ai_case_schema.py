@@ -69,6 +69,32 @@ PROMPT_TEMPLATE = """你是资深 UI 自动化测试工程师。请操控浏览�
    一并录进用例（点击触发按钮的 click 步骤），再录弹窗内的操作步骤。漏录打开步骤会让
    执行器在主页面直接操作，元素找不到（已造成过线上复放失败）。"""
 
+# ============ 转化模式提示词（codegen 脚本 → 平台用例；纯文本任务，不走浏览器） ============
+# 与探索模板的差异：输入是「真实发生过的操作记录」，不存在页面状态漂移问题；
+# 核心要求是①语义化定位改写（codegen 的结构化 selector 易碎）②保留原始 selector 兜底
+# （执行器候选链回退）③登录步骤剔除（codegen 录了手动登录，平台执行时自动注入登录态）。
+CODEGEN_PROMPT_TEMPLATE = """你是资深 UI 自动化测试工程师。下面是 playwright codegen 录制的操作脚本（真实发生过的用户操作），请把它转化成一份**可机器复放的结构化测试脚本**。
+
+# codegen 脚本（已脱敏）
+```python
+{script}
+```
+
+# 转化要求（严格遵守）
+1. steps 是**线性脚本**，一一对应 codegen 里的每个交互动作（goto/click/fill/select_option/check/press），不要遗漏、不要发明没录到的动作。
+2. action 仅允许：goto / click / fill / select_option / check / press / wait / screenshot。
+3. 第一步必须是 goto；最后一步必须是 screenshot（作为结果证据）。
+4. **定位候选语义化改写**（本任务的核心价值）：codegen 的 selector 是录制时的 DOM 结构快照，页面稍改即失效。每个交互步骤给 2~3 个候选，优先级：
+   - 优先：text（可见文本）/ placeholder / 业务语义 css（#id、data-testid、aria-label）
+   - 必带：codegen 原始 selector 原样放进 css 或 xpath 字段（兜底候选，语义化候选失效时执行器自动回退）
+   - 禁止：:nth-of-type(:nth-child)、链式兄弟组合器（~ / +）等纯结构选择器作为唯一候选。
+5. 登录步骤（填账号密码、点登录按钮）**必须剔除**——平台执行时会自动注入登录态，用例从登录后的业务页面开始。
+6. 输入内容属于测试数据（检索词/表单字段）的 fill 步骤：必须填 data_field（snake_case），真实示例值放 dataset_fields，step 的 value 留空；固定流程值不填。
+7. goto 步骤给完整 URL；select_option 给 values 列表，element 指向下拉触发器（非展开后的选项元素）。
+8. page_scope 按业务页面划分（如 order_list / order_detail，英文 snake_case），scopes 里给中文名。
+9. 所有 description 用中文；case_name 以「{case_name_hint}」开头命名。
+10. 保留 codegen 中出现的 wait_for_url / wait_for_selector 语义：转成 wait 步骤（value=毫秒）或省略（执行器自带等待）。"""
+
 
 class GeneratedStep(BaseModel):
     description: str = Field(description="步骤中文说明，如：在用户名输入框填入 admin")

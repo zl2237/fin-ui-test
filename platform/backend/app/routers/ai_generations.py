@@ -10,7 +10,10 @@ from .. import models, schemas
 from ..auth import get_current_user
 from ..crud import log_operation
 from ..database import get_db
-from ..services.ai_case_generator import cancel_generation, launch_generation
+from ..services.ai_case_generator import (cancel_generation, launch_codegen_generation,
+                                           launch_generation)
+from ..services.codegen import (build_codegen_command, sanitize_codegen_script,
+                                validate_codegen_script)
 
 router = APIRouter(prefix="/api", tags=["AI用例生成"])
 
@@ -99,7 +102,7 @@ def create_generation(
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
-    """发起 AI 用例生成：校验 LLM 配置与环境归属 → 建记录 → 后台线程探索"""
+    """发起 AI 用例生成：校验 LLM 配置与环境归属 → 建记录 → 后台线程探索/转化"""
     llm = db.query(models.LlmConfig).filter(
         models.LlmConfig.project_id == project_id,
         models.LlmConfig.enabled.is_(True)).first()
@@ -110,8 +113,27 @@ def create_generation(
         models.Environment.project_id == project_id).first()
     if not env:
         raise HTTPException(400, "环境不存在或不属于该项目")
+
+    if data.mode == "codegen":
+        # 转化模式：格式校验拒收垃圾 + 密码脱敏入库（脚本存 trace_json.script）
+        reason = validate_codegen_script(data.script or "")
+        if reason:
+            raise HTTPException(400, reason)
+        script, masked = sanitize_codegen_script(data.script or "")
+        record = models.AiGenerationRecord(
+            project_id=project_id, env_id=data.env_id, mode="codegen", status="running",
+            task=data.task, case_name=(data.case_name or "").strip() or None,
+            trace_json={"script": script, "masked_count": masked},
+            created_by=user.id)
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        log_operation(db, user, "create", "ai_generation", record.id, f"codegen env={data.env_id} masked={masked}")
+        launch_codegen_generation(record.id)
+        return record
+
     record = models.AiGenerationRecord(
-        project_id=project_id, env_id=data.env_id, status="running",
+        project_id=project_id, env_id=data.env_id, mode="explore", status="running",
         task=data.task, case_name=(data.case_name or "").strip() or None,
         created_by=user.id)
     db.add(record)
@@ -120,6 +142,19 @@ def create_generation(
     log_operation(db, user, "create", "ai_generation", record.id, f"env={data.env_id}")
     launch_generation(record.id)
     return record
+
+
+@router.get("/environments/{env_id}/codegen-command", response_model=schemas.MessageOut)
+def get_codegen_command(
+    env_id: int,
+    db: Session = Depends(get_db),
+    _user: models.User = Depends(get_current_user),
+):
+    """录制命令模板：复制到本地终端即启动 codegen（自动带环境 URL 与输出文件名）"""
+    env = db.get(models.Environment, env_id)
+    if not env:
+        raise HTTPException(404, "环境不存在")
+    return {"message": build_codegen_command(env.base_url or "https://被测系统地址")}
 
 
 @router.get("/projects/{project_id}/ai-generations", response_model=list[schemas.AiGenerationOut])

@@ -30,8 +30,9 @@ from pathlib import Path
 
 from .. import models
 from ..database import SessionLocal
-from .ai_case_schema import (LOGIN_POLICY_FALLBACK, LOGIN_POLICY_INJECTED,
-                             PROMPT_TEMPLATE, GeneratedCase)  # noqa: F401  GeneratedCase 供类型引用
+from .ai_case_schema import (CODEGEN_PROMPT_TEMPLATE, LOGIN_POLICY_FALLBACK,
+                             LOGIN_POLICY_INJECTED, PROMPT_TEMPLATE,
+                             GeneratedCase)  # noqa: F401  GeneratedCase 供类型引用
 
 # 探索子进程解释器：优先环境变量 BROWSER_USE_PYTHON，缺省取仓库同级
 # browser-use 项目 venv（d:/CODE/PyCharm/pythonProject/browser-use/.venv）
@@ -249,7 +250,102 @@ def _run_generation(record_id: int) -> None:
         db.close()
 
 
+# 转化模式 ====================================================================
+# codegen 脚本 → 平台用例（2026-12-29 定案）：纯 LLM 文本转化，不走 browser-use
+# 子进程——脚本是「真实发生过的操作」，无页面状态漂移问题，成本低一个量级。
+
+def _call_llm_json(llm, prompt: str) -> dict:
+    """OpenAI 兼容 chat/completions 调用，返回 content 解析后的 JSON dict。"""
+    import requests
+    url = (llm.base_url or "").rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url = url + "/chat/completions"
+    resp = requests.post(
+        url,
+        headers={"Authorization": f"Bearer {llm.api_key}",
+                 "Content-Type": "application/json"},
+        json={"model": llm.model_name,
+              "messages": [{"role": "user", "content": prompt}],
+              "temperature": 0,
+              "response_format": {"type": "json_object"}},
+        timeout=180)
+    resp.raise_for_status()
+    content = resp.json()["choices"][0]["message"]["content"] or ""
+    content = content.strip()
+    if content.startswith("```"):
+        content = content.split("```")[1]
+        content = content.split("\n", 1)[1] if "\n" in content else content
+    data: dict = json.loads(content)
+    return data
+
+
+def launch_codegen_generation(record_id: int) -> None:
+    """发起 codegen 转化后台任务：LLM 转化 → 复用 _map_to_platform_case 落库 → 自动试跑"""
+    threading.Thread(target=_run_codegen_generation, args=(record_id,),
+                     daemon=True, name=f"ai-codegen-{record_id}").start()
+
+
+def _run_codegen_generation(record_id: int) -> None:
+    db = SessionLocal()
+    t0 = time.monotonic()
+    try:
+        record = db.get(models.AiGenerationRecord, record_id)
+        if record is None or record.status != "running":
+            return
+        llm = db.query(models.LlmConfig).filter(
+            models.LlmConfig.project_id == record.project_id,
+            models.LlmConfig.enabled.is_(True)).first()
+        if llm is None:
+            raise ValueError("项目未配置可用的大模型，请先在「模型配置」中添加并启用")
+        script = (record.result or {}).get("script") if record.result else None
+        script = script or (record.trace_json or {}).get("script")
+        if not script:
+            raise ValueError("生成记录缺少 codegen 脚本内容")
+        prompt = CODEGEN_PROMPT_TEMPLATE.format(
+            script=script, case_name_hint=record.case_name or "AI生成")
+        outcome = _call_llm_json(llm, prompt)
+
+        parsed = GeneratedCase.model_validate(outcome)
+        case = _map_to_platform_case(db, record, parsed)
+        db.commit()
+        record.status = "success"
+        record.case_name = parsed.case_name
+        record.case_id = case.id
+        record.result = json.loads(parsed.model_dump_json())
+        record.steps_used = len(parsed.steps)
+        record.duration_s = int(time.monotonic() - t0)
+        db.commit()
+
+        # 自动试跑：草稿用例立即执行一轮，生成记录页直接看结果（试跑豁免转正闸门）
+        _launch_trial_run(db, case, record)
+    except Exception as e:  # noqa: BLE001 任何失败都落库留痕
+        db.rollback()
+        try:
+            record = db.get(models.AiGenerationRecord, record_id)
+            if record is not None and record.status == "running":
+                record.status = "failed"
+                record.error = f"{e}"[:2000]
+                record.duration_s = int(time.monotonic() - t0)
+                db.commit()
+        except Exception:
+            traceback.print_exc()
+    finally:
+        db.close()
+
+
+def _launch_trial_run(db, case, record) -> None:
+    """转化成功后自动试跑（allow_draft 豁免转正闸门，仅此入口放行）。"""
+    from .execution_launcher import build_launch_plan, commit_launch
+    try:
+        plan = build_launch_plan(db, case, record.created_by,
+                                 trigger_type="ai_trial", allow_draft=True)
+        commit_launch([plan], concurrency=1)
+    except ValueError:
+        pass  # 未绑环境/数据集不可执行等：不阻塞转化成功状态
+
+
 # 落库映射 ====================================================================
+
 
 def _locator_strategies(step) -> dict:
     """Agent 定位候选 → 平台多策略字典（ui_runtime 按优先级链解析，首个命中即用）"""

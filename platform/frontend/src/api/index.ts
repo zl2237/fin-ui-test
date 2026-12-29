@@ -274,6 +274,8 @@ export interface AiGenerationStep {
 }
 export interface AiGeneration {
   id: number; project_id: number; env_id?: number | null
+  /** 生成模式：explore 浏览器探索 / codegen 脚本转化 */
+  mode?: 'explore' | 'codegen'
   status: 'running' | 'success' | 'failed' | 'cancelled'
   task: string; case_name?: string | null
   result?: { case_name: string; description: string; scopes?: { scope: string; zh: string }[]; steps?: AiGenerationStep[]; dataset_fields?: Record<string, string> } | null
@@ -482,12 +484,14 @@ export const llmConfigApi = {
   save: (projectId: number, data: LlmConfig) => http.put<LlmConfig>(`/projects/${projectId}/llm-config`, data).then((r) => r.data),
 }
 export const aiGenerationApi = {
-  create: (projectId: number, data: { task: string; env_id: number; case_name?: string }) =>
+  create: (projectId: number, data: { task: string; env_id: number; case_name?: string; mode?: 'explore' | 'codegen'; script?: string }) =>
     http.post<AiGeneration>(`/projects/${projectId}/ai-generations`, data).then((r) => r.data),
   list: (projectId: number) => http.get<AiGeneration[]>(`/projects/${projectId}/ai-generations`).then((r) => r.data),
   get: (id: number) => http.get<AiGeneration>(`/ai-generations/${id}`).then((r) => r.data),
   cancel: (id: number) => http.post<{ message: string }>(`/ai-generations/${id}/cancel`).then((r) => r.data),
   confirm: (id: number) => http.post<{ message: string; case_id: number }>(`/ai-generations/${id}/confirm`).then((r) => r.data),
+  /** codegen 录制命令模板：复制到本地终端即启动录制（自动带环境 URL） */
+  codegenCommand: (envId: number) => http.get<{ message: string }>(`/environments/${envId}/codegen-command`).then((r) => r.data),
 }
 
 // ============ CaseGroup ============

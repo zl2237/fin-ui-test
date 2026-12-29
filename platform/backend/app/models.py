@@ -741,6 +741,8 @@ class AiGenerationRecord(Base):
     project_id: Mapped[int] = mapped_column(Integer, ForeignKey("projects.id"), nullable=False, index=True, comment="所属项目ID")
     env_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("environments.id"), nullable=True,
                             comment="探索用的环境（取 base_url 作为入口；草稿用例亦绑定此环境）")
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="explore", server_default="explore",
+                     comment="生成模式：explore 浏览器探索 / codegen 脚本转化")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="running", server_default="running",
                      comment="状态：running / success / failed")
     task: Mapped[str] = mapped_column(Text, nullable=False, comment="用户输入的自然语言测试任务")

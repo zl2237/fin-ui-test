@@ -43,7 +43,57 @@
       </div>
     </el-collapse-transition>
 
-    <el-form v-if="llmChecked" label-position="top">
+    <!-- 模式切换：探索 = AI 操控浏览器自主探索；转化 = 本地 codegen 录制脚本交 AI 转化 -->
+    <el-radio-group v-if="llmChecked" v-model="form.mode" class="mode-switch">
+      <el-radio-button value="codegen">脚本转化（推荐）</el-radio-button>
+      <el-radio-button value="explore">AI 探索</el-radio-button>
+    </el-radio-group>
+
+    <template v-if="llmChecked && form.mode === 'codegen'">
+      <div class="codegen-steps">
+        <div class="codegen-step">
+          <span class="step-no">1</span>
+          <div class="step-body">
+            <div class="step-title">本地录制操作脚本</div>
+            <div class="cmd-line">
+              <code>{{ codegenCmd }}</code>
+              <el-button link type="primary" size="small" @click="copyCmd">复制</el-button>
+            </div>
+            <div class="step-hint">本机需已安装 playwright；录制时正常登录，关闭窗口自动保存脚本文件。</div>
+          </div>
+        </div>
+        <div class="codegen-step">
+          <span class="step-no">2</span>
+          <div class="step-body">
+            <div class="step-title">上传或粘贴脚本，AI 转化为平台用例</div>
+            <el-upload drag :auto-upload="false" :show-file-list="false" accept=".py"
+                       @change="onScriptFile">
+              <div class="upload-hint">拖拽 .py 文件到此处，或<em>点击选择</em>；也可直接在下方粘贴</div>
+            </el-upload>
+            <el-input v-model="form.script" type="textarea" :rows="6" class="script-input"
+                      placeholder="粘贴 playwright codegen 录制的脚本全文（async def 形态）" />
+            <div class="step-hint">密码会在上传时自动脱敏；登录步骤转化时自动剔除（执行时注入登录态）。</div>
+          </div>
+        </div>
+      </div>
+      <el-form label-position="top">
+        <el-form-item label="执行环境" required>
+          <el-select v-model="form.env_id" placeholder="选择环境（用于划分页面域 + 转化后自动试跑）" style="width: 100%">
+            <el-option v-for="e in envs" :key="e.id" :label="e.name" :value="e.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="用例名（可选，缺省由 AI 命名）">
+          <el-input v-model="form.case_name" maxlength="200" placeholder="如：订单费用编辑流程" />
+        </el-form-item>
+        <el-alert type="info" :closable="false">
+          <template #title>
+            脚本是真实发生过的操作，AI 只做格式转化（语义化定位 + 数据驱动拆分）。转化成功后立即自动试跑一次，生成记录页可直接看结果。
+          </template>
+        </el-alert>
+      </el-form>
+    </template>
+
+    <el-form v-else-if="llmChecked" label-position="top">
       <el-form-item label="测试任务（自然语言）" required>
         <el-input v-model="form.task" type="textarea" :rows="4" maxlength="2000" show-word-limit
                   placeholder="例：测试登录功能：用正确账号登录，验证跳转到工作台首页并截图" />
@@ -76,7 +126,7 @@
       </el-alert>
       <el-alert v-if="record.status === 'success'" type="success" :closable="false" class="mb12">
         <template #title>
-          已生成草稿用例「{{ record.case_name }}」（{{ record.result?.steps?.length || 0 }} 步，含元素库与数据集）
+          已生成草稿用例「{{ record.case_name }}」（{{ record.result?.steps?.length || 0 }} 步，含元素库与数据集）{{ record.mode === 'codegen' ? '，已自动试跑一次，可在「执行记录」查看结果' : '' }}
         </template>
       </el-alert>
       <el-input v-if="record.status === 'success'" type="textarea" :rows="6" readonly :model-value="stepsPreview" />
@@ -92,13 +142,18 @@
         <div class="rec-head">
           <span v-if="aiRunningCount" class="rec-running">
             <el-icon class="is-loading"><Loading /></el-icon>
-            {{ aiRunningCount }} 个探索进行中（每 5 秒自动刷新）
+            {{ aiRunningCount }} 个任务进行中（每 5 秒自动刷新）
           </span>
+          <el-radio-group v-model="modeFilter" size="small" class="rec-filter">
+            <el-radio-button value="all">全部</el-radio-button>
+            <el-radio-button value="codegen">脚本转化</el-radio-button>
+            <el-radio-button value="explore">AI 探索</el-radio-button>
+          </el-radio-group>
           <el-button link size="small" @click="loadRecords">刷新</el-button>
         </div>
         <!-- max-height 必须走 prop：CSS max-height 会截断 el-table 且内部滚动区不重算，
              展开行内容超出可视高度后永远滚不到（见 trace 滚动兜底） -->
-        <el-table :data="aiRecords" size="small" class="rec-table" max-height="380" empty-text="暂无生成记录">
+        <el-table :data="filteredRecords" size="small" class="rec-table" max-height="380" empty-text="暂无生成记录">
           <el-table-column type="expand">
             <template #default="{ row }">
               <div class="trace">
@@ -113,7 +168,7 @@
                   </div>
                 </template>
                 <div v-else class="rec-hint">
-                  {{ row.status === 'running' ? '探索进行中，完成后可查看逐步轨迹' : '该记录无探索轨迹（早期任务或轨迹提取失败）' }}
+                  {{ row.status === 'running' ? '任务进行中，完成后可查看逐步轨迹' : '该记录无轨迹（脚本转化模式或早期任务）' }}
                 </div>
               </div>
             </template>
@@ -126,6 +181,13 @@
               <el-link v-if="row.case_id" type="primary"
                        @click="openCase(row.case_id)">{{ row.case_name }}</el-link>
               <EllipsisTip v-else :text="row.task" :max-lines="1" />
+            </template>
+          </el-table-column>
+          <el-table-column label="模式" width="84">
+            <template #default="{ row }">
+              <el-tag size="small" effect="plain" :type="row.mode === 'codegen' ? 'primary' : 'info'">
+                {{ row.mode === 'codegen' ? '脚本转化' : 'AI 探索' }}
+              </el-tag>
             </template>
           </el-table-column>
           <el-table-column label="状态" width="96">
@@ -157,7 +219,9 @@
 
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
-      <el-button v-if="tab === 'create' && !record" type="primary" :loading="submitting" :disabled="!hasLlm" @click="submit">开始生成</el-button>
+      <el-button v-if="tab === 'create' && !record" type="primary" :loading="submitting" :disabled="!hasLlm || !canSubmit" @click="submit">
+        {{ form.mode === 'codegen' ? '开始转化' : '开始生成' }}
+      </el-button>
       <el-button v-if="tab === 'create' && record?.status === 'success'" type="warning" :disabled="confirmed" @click="confirmCase">
         {{ confirmed ? '已转正' : '转正该用例' }}
       </el-button>
@@ -184,11 +248,50 @@ const tab = ref<'create' | 'records'>('create')
 const llmChecked = ref(false)
 const hasLlm = ref(false)
 const envs = ref<Environment[]>([])
-const form = ref({ task: '', env_id: undefined as number | undefined, case_name: '' })
+const form = ref({
+  mode: 'codegen' as 'explore' | 'codegen',
+  task: '',
+  script: '',
+  env_id: undefined as number | undefined,
+  case_name: '',
+})
 const submitting = ref(false)
 const record = ref<AiGeneration | null>(null)
 const confirmed = ref(false)
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+
+// 提交前置校验：codegen 必须有脚本，explore 必须有任务描述（与后端校验同口径的前端防线）
+const canSubmit = computed(() =>
+  form.value.mode === 'codegen' ? !!form.value.script.trim() : !!form.value.task.trim(),
+)
+
+// ===== codegen 录制命令模板（按选中环境实时刷新） =====
+const codegenCmd = ref('')
+async function loadCodegenCmd() {
+  const envId = form.value.env_id
+  if (!envId) { codegenCmd.value = ''; return }
+  try {
+    codegenCmd.value = (await aiGenerationApi.codegenCommand(envId)).message
+  } catch {
+    codegenCmd.value = 'playwright codegen --target python -o recorded.py <环境地址>'
+  }
+}
+watch(() => form.value.env_id, () => { if (form.value.mode === 'codegen') void loadCodegenCmd() })
+
+function copyCmd() {
+  navigator.clipboard.writeText(codegenCmd.value)
+    .then(() => ElMessage.success('已复制录制命令'))
+    .catch(() => ElMessage.warning('复制失败，请手动复制'))
+}
+
+/** 上传 .py 文件读入粘贴框（不真正上传：脚本随创建请求一并提交） */
+function onScriptFile(uploadFile: { raw?: File }) {
+  const raw = uploadFile.raw
+  if (!raw) return
+  const reader = new FileReader()
+  reader.onload = () => { form.value.script = String(reader.result || '') }
+  reader.readAsText(raw)
+}
 
 // ===== 模型配置（收进弹窗的项目级配置） =====
 const cfgOpen = ref(false)
@@ -264,8 +367,12 @@ watch(visible, (v) => {
   void loadRecords()
 })
 
-// ===== 生成记录：进度跟踪 + 取消 + 转正（弹窗关闭/接口下发的任务也可见） =====
+// ===== 生成记录：进度跟踪 + 取消 + 转正 + 模式筛选 =====
 const aiRecords = ref<AiGeneration[]>([])
+const modeFilter = ref<'all' | 'explore' | 'codegen'>('all')
+const filteredRecords = computed(() =>
+  modeFilter.value === 'all' ? aiRecords.value : aiRecords.value.filter(r => (r.mode || 'explore') === modeFilter.value),
+)
 const aiRunningCount = computed(() => aiRecords.value.filter(r => r.status === 'running').length)
 let recTimer: ReturnType<typeof setInterval> | null = null
 
@@ -375,6 +482,7 @@ async function loadBase() {
     if (envList.length && form.value.env_id === undefined) {
       form.value.env_id = envList[0].id
     }
+    void loadCodegenCmd()
   } catch (e: any) {
     ElMessage.error(e.message || '加载配置失败')
   } finally {
@@ -384,17 +492,20 @@ async function loadBase() {
 
 async function submit() {
   const pid = store.currentProjectId
-  if (!pid || !form.value.task.trim() || !form.value.env_id) {
-    ElMessage.warning('请填写任务并选择环境')
+  if (!pid || !form.value.env_id || !canSubmit.value) {
+    ElMessage.warning(form.value.mode === 'codegen' ? '请粘贴脚本并选择环境' : '请填写任务并选择环境')
     return
   }
   submitting.value = true
   try {
     record.value = await aiGenerationApi.create(pid, {
-      task: form.value.task.trim(),
+      task: form.value.mode === 'codegen' ? `codegen 脚本转化：${form.value.case_name.trim() || '未命名流程'}` : form.value.task.trim(),
       env_id: form.value.env_id,
       case_name: form.value.case_name.trim() || undefined,
+      mode: form.value.mode,
+      script: form.value.mode === 'codegen' ? form.value.script.trim() : undefined,
     })
+    record.value.mode = form.value.mode
     poll()
   } catch (e: any) {
     ElMessage.error(e.message || '发起失败')
@@ -446,16 +557,39 @@ const stepsPreview = computed(() => {
 function statusTagType(s: string) {
   return s === 'success' ? 'success' : s === 'failed' ? 'danger' : 'warning'
 }
-function statusText(s: string) {
+function statusText(s: string, mode?: string) {
   if (s === 'success') return '生成成功'
   if (s === 'failed') return '生成失败'
   if (s === 'cancelled') return '已取消'
-  return 'AI 探索中…'
+  return mode === 'codegen' ? 'AI 转化中…' : 'AI 探索中…'
 }
 </script>
 
 <style scoped>
 .mb12 { margin-bottom: 12px; }
+.mode-switch { margin-bottom: 12px; }
+/* codegen 引导步骤：编号 + 内容两栏 */
+.codegen-steps { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.codegen-step { display: flex; gap: 8px; }
+.step-no {
+  flex: none; width: 20px; height: 20px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--el-color-primary); color: #fff;
+  font-size: var(--fs-xs, 12px); font-weight: 600;
+}
+.step-body { flex: 1; min-width: 0; }
+.step-title { font-size: var(--fs-sm, 13px); font-weight: 600; margin-bottom: 6px; }
+.step-hint { font-size: var(--fs-xs, 12px); color: var(--app-text-secondary, #909399); margin-top: 4px; }
+.cmd-line {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-radius: var(--app-radius-md, 8px);
+  background: var(--app-bg, #f5f7fa);
+}
+.cmd-line code { flex: 1; font-size: var(--fs-xs, 12px); word-break: break-all; }
+.upload-hint { font-size: var(--fs-xs, 12px); color: var(--app-text-secondary, #909399); padding: 12px 0; }
+.upload-hint em { color: var(--el-color-primary); font-style: normal; }
+.script-input { margin-top: 8px; }
+.rec-filter { margin-left: auto; margin-right: 8px; }
 .cfg-head {
   display: flex;
   align-items: center;
