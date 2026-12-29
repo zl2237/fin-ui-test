@@ -55,13 +55,21 @@ class MemorySink:
 
 
 class FakeLocator:
-    def __init__(self, tag, visible_filtered=False):
+    def __init__(self, tag, visible_filtered=False, visible=True):
         self.tag = tag
         self.visible_filtered = visible_filtered
+        self._visible = visible
 
     def filter(self, visible=None):
         assert visible is True
-        return FakeLocator(self.tag, visible_filtered=True)
+        return FakeLocator(self.tag, visible_filtered=True, visible=self._visible)
+
+    @property
+    def first(self):
+        return self
+
+    def is_visible(self):
+        return self._visible
 
 
 class FakePage:
@@ -145,12 +153,45 @@ class TestBuildLocator:
                     "xpath=(//label[@for='bl_no']/following-sibling::div"
                     "//*[name()='input' or name()='textarea'])[1]")
         assert loc.tag == "locator:" + expected[1]
-        assert page.calls[0] == expected
+        assert expected in page.calls  # 候选链逐个构造后探测可见性，for 候选命中即用
 
     def test_button_maps_to_role(self):
         page = FakePage()
         loc = build_locator(page, {"button": "保存", "full_xpath": "//button"})
         assert loc.tag == "role:button:保存"
+
+    def test_invisible_first_candidate_falls_to_next(self):
+        """候选链逐个探测：首候选（text）无可见实例时用下一个可见候选（css）——
+        exec 1101「订单费用」tab 实证：text 不可见但 css #tab-order_actual_cost 可用"""
+        page = FakePage()
+        # 让 text 候选不可见：FakePage.get_by_text 返回的 Locator 可见性由调用序列控制
+        real_get_by_text = page.get_by_text
+
+        def get_by_text(v, exact=False):
+            loc = real_get_by_text(v, exact)
+            loc._visible = False  # 该候选在页面上无可见实例
+            return loc
+
+        page.get_by_text = get_by_text
+        loc = build_locator(page, {"text": "订单费用", "css": "#tab-order_actual_cost"})
+        assert loc.tag == "locator:#tab-order_actual_cost"
+
+    def test_all_invisible_falls_back_to_first(self):
+        """全部候选不可见：回退首个候选（由动作执行期给原有超时报错，不静默换径）"""
+        page = FakePage()
+        real = {k: getattr(page, k) for k in ("get_by_text", "locator")}
+
+        def dim(getter):
+            def wrap(*a, **kw):
+                loc = getter(*a, **kw)
+                loc._visible = False
+                return loc
+            return wrap
+
+        page.get_by_text = dim(real["get_by_text"])
+        page.locator = dim(real["locator"])
+        loc = build_locator(page, {"text": "订单费用", "css": "#tab"})
+        assert loc.tag == "text:订单费用"
 
     def test_text_filters_visible(self):
         # 同文案多处存在（折叠菜单隐藏 span + 展开后可见项）：visible 过滤防

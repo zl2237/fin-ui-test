@@ -187,54 +187,77 @@ def build_locator(page, strategies: dict):
     strategies 兼容两种来源：
     - 元素库 UiElement.strategies / 迁移自 locator JSON 的多策略字段；
     - 内联单策略 {"strategy": "css", "value": "..."}（先行展开为单键字典）。
+
+    候选链逐个探测（2026-12-29 AI 生成用例可执行性改造）：AI 生成/元素库通常给
+    多个候选（text/css/xpath/placeholder），旧实现静态取优先级最高的那个——
+    text 排在 css 前，一旦 text 候选在当前页面状态不可见（折叠菜单/未渲染的
+    下拉面板），css/xpath 再准也没机会试（exec 1101「订单费用」tab 实证：
+    text 无可见实例但 css #tab-order_actual_cost 完全可用）。现在每个候选
+    短超时探测「存在且可见」，命中即用；全部落空回退首个候选（保持原报错语义）。
     """
     if not isinstance(strategies, dict) or not strategies:
         raise UiActionError("定位配置为空：element 需要 {strategy, value} 或元素库引用")
+    candidates: list = []
     for key in _STRATEGY_PRIORITY:
         val = strategies.get(key)
         if val is None or val == "":
             continue
-        val = str(val)
-        if key == "test_id":
-            return page.get_by_test_id(val)
-        if key == "for":
-            # 语义与原框架一致：label[for=X] 的 following-sibling 容器内首个 input/textarea。
-            # 不能用 [id=X] 直查——被测系统 label 的 for 值并非真实 DOM id（委托订单表单实证）
-            return page.locator(
-                f"xpath=(//label[@for='{val}']/following-sibling::div"
-                f"//*[name()='input' or name()='textarea'])[1]")
-        if key == "label":
-            # 与原框架一致：表单项容器（el-form-item/basic-table-receive）文本包含
-            # label 值时取容器内首个 input/textarea（has_text 语义）。不能用
-            # get_by_label——全局模糊会误匹配 aria-label 相近的弹窗（实证）
-            return page.locator(
-                f"xpath=(//div[contains(@class,'el-form-item') or "
-                f"contains(@class,'basic-table-receive')]"
-                f"[contains(normalize-space(.), '{val}')]"
-                f"//*[name()='input' or name()='textarea'])[1]")
-        if key == "placeholder":
-            # exact 精确匹配：检索区存在"提单号"/"提单号批量"同类 placeholder，子串会误中
-            return page.get_by_placeholder(val, exact=True)
-        if key == "tab":
-            # 原框架语义：value 是 tab 的 DOM id（如 tab-order_actual_cost），
-            # 非 accessible name（get_by_role(name=id) 恒匹配不到——费用 tab 实证）
-            return page.locator(f"[id='{val}']")
-        if key == "role":
-            # 内联角色定位：role=角色名，role_extra=可访问名（如 role=tab + name=报关）
-            return page.get_by_role(val, name=strategies.get("role_extra") or None)
-        if key in ("text", "checkbox", "toast"):
-            # checkbox/toast 本质是"按可见文本定位"（Element UI 的复选框标签/全局提示）。
-            # visible 过滤：同文案多处存在时 .first 会命中隐藏实例（折叠菜单/未激活
-            # tab 面板里的同文案 span——exec 1098「任务中心」实证：定位到了但不可见，
-            # click 等待 15s 超时）。visible=True 跳过隐藏项，展开后自然命中可见实例
-            return page.get_by_text(val, exact=False).filter(visible=True)
-        if key == "button":
-            return page.get_by_role("button", name=val).filter(visible=True)
-        if key == "css":
-            return page.locator(val)
-        if key in ("xpath", "full_xpath"):
-            return page.locator(f"xpath={val}")
-    raise UiActionError(f"定位配置无可用策略：{sorted(strategies.keys())}")
+        loc = _build_single_strategy(page, key, str(val), strategies)
+        if loc is not None:
+            candidates.append(loc)
+    if not candidates:
+        raise UiActionError(f"定位配置无可用策略：{sorted(strategies.keys())}")
+    for loc in candidates:
+        try:
+            if loc.first.is_visible():
+                return loc
+        except Exception:  # noqa: BLE001 探测期页面导航/元素撕毁等瞬态，试下一个候选
+            continue
+    return candidates[0]  # 全部落空：回退首个候选，由动作执行期给出原有超时报错
+
+
+def _build_single_strategy(page, key: str, val: str, strategies: dict):
+    """单策略 → locator（无匹配键返回 None）。键语义与原实现一一对应。"""
+    if key == "test_id":
+        return page.get_by_test_id(val)
+    if key == "for":
+        # 语义与原框架一致：label[for=X] 的 following-sibling 容器内首个 input/textarea。
+        # 不能用 [id=X] 直查——被测系统 label 的 for 值并非真实 DOM id（委托订单表单实证）
+        return page.locator(
+            f"xpath=(//label[@for='{val}']/following-sibling::div"
+            f"//*[name()='input' or name()='textarea'])[1]")
+    if key == "label":
+        # 与原框架一致：表单项容器（el-form-item/basic-table-receive）文本包含
+        # label 值时取容器内首个 input/textarea（has_text 语义）。不能用
+        # get_by_label——全局模糊会误匹配 aria-label 相近的弹窗（实证）
+        return page.locator(
+            f"xpath=(//div[contains(@class,'el-form-item') or "
+            f"contains(@class,'basic-table-receive')]"
+            f"[contains(normalize-space(.), '{val}')]"
+            f"//*[name()='input' or name()='textarea'])[1]")
+    if key == "placeholder":
+        # exact 精确匹配：检索区存在"提单号"/"提单号批量"同类 placeholder，子串会误中
+        return page.get_by_placeholder(val, exact=True)
+    if key == "tab":
+        # 原框架语义：value 是 tab 的 DOM id（如 tab-order_actual_cost），
+        # 非 accessible name（get_by_role(name=id) 恒匹配不到——费用 tab 实证）
+        return page.locator(f"[id='{val}']")
+    if key == "role":
+        # 内联角色定位：role=角色名，role_extra=可访问名（如 role=tab + name=报关）
+        return page.get_by_role(val, name=strategies.get("role_extra") or None)
+    if key in ("text", "checkbox", "toast"):
+        # checkbox/toast 本质是"按可见文本定位"（Element UI 的复选框标签/全局提示）。
+        # visible 过滤：同文案多处存在时 .first 会命中隐藏实例（折叠菜单/未激活
+        # tab 面板里的同文案 span——exec 1098「任务中心」实证：定位到了但不可见，
+        # click 等待 15s 超时）。visible=True 跳过隐藏项，展开后自然命中可见实例
+        return page.get_by_text(val, exact=False).filter(visible=True)
+    if key == "button":
+        return page.get_by_role("button", name=val).filter(visible=True)
+    if key == "css":
+        return page.locator(val)
+    if key in ("xpath", "full_xpath"):
+        return page.locator(f"xpath={val}")
+    return None
 
 
 def _resolve_element_spec(page, element: Any):
