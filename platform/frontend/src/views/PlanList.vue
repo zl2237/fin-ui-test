@@ -325,9 +325,30 @@ async function onExcelFilePicked(e: Event) {
   if (!file || !excelPlan) return
   const plan = excelPlan
   excelRunningId.value = plan.id
+  // 与 API 平台统一：上传后先展示解析结果，用户确认才开始执行
+  let parsed: { items: { case_name: string; dataset_label: string }[]; total: number }
+  try {
+    parsed = await planApi.previewExcel(plan.id, file)
+  } catch (e: any) {
+    excelRunningId.value = null
+    excelPlan = null
+    return ElMessage.error(e.message || 'Excel 解析失败')
+  }
+  try {
+    await ElMessageBox.confirm(
+      `文件「${file.name}」解析出 ${parsed.total} 条执行数据：\n` +
+      parsed.items.map((i) => `· ${i.case_name}${i.dataset_label ? `（${i.dataset_label}）` : ''}`).join('\n'),
+      '确认执行方案',
+      { type: 'info', confirmButtonText: '开始执行', cancelButtonText: '取消' },
+    )
+  } catch {
+    excelRunningId.value = null
+    excelPlan = null
+    return // 用户取消
+  }
   try {
     const records = await planApi.executeExcel(plan.id, file)
-    ElMessage.success(`已按「${file.name}」提交 ${records.length} 条执行记录`)
+    ElMessage.success(`已提交 ${records.length} 条执行记录`)
     router.push({ path: '/executions', query: { plan_id: String(plan.id) } })
   } catch (e: any) {
     ElMessage.error(e.message || 'Excel 执行失败')

@@ -738,6 +738,15 @@ export const planApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
     }).then((r) => r.data)
   },
+  // 上传执行前预解析：返回将执行的条目清单（用例名 + 数据标签），供确认弹窗展示
+  previewExcel: (id: number, file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return http.post<{ items: { case_name: string; dataset_label: string }[]; total: number }>(
+      `/plans/${id}/preview-excel`, formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } },
+    ).then((r) => r.data)
+  },
 }
 
 // ============ ProjectVersion 项目版本 ============

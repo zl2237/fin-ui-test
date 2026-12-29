@@ -13,6 +13,7 @@ from .. import crud, models, schemas
 from ..auth import get_current_user
 from ..database import get_db
 from ..services import plan_executor
+from ..services.dataset_excel import check_import_size, plan_excel_expansions
 from ..services.scheduler import _validate_schedule_payload, scheduler_service
 
 router = APIRouter(prefix="/api/plans", tags=["执行方案"])
@@ -243,6 +244,30 @@ def execute(plan_id: int, db: Session = Depends(get_db),
         raise HTTPException(400, str(e))
     crud.log_operation(db, user, "execute", "plan", obj.id, obj.name)
     return records
+
+
+@router.post("/{plan_id}/preview-excel")
+async def preview_excel(plan_id: int, file: UploadFile, db: Session = Depends(get_db),
+                        user: models.User = Depends(get_current_user)):
+    """现场 Excel 执行前预解析（与 execute-excel 同一套匹配规则，不建记录不执行）：
+    返回将展开的条目清单，供前端确认弹窗展示。解析失败与正式执行同口径 400。"""
+    obj = _get_or_404(db, plan_id)
+    content = await file.read()
+    try:
+        check_import_size(content)
+        expansions = plan_excel_expansions(db, obj, file.filename, content)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not expansions:
+        raise HTTPException(400, "Excel 内容与方案成员均不匹配"
+                             "（worksheet 名须为成员用例名或其绑定数据集的 sheet 名）")
+    items = []
+    for case_id, rows in expansions.items():
+        case = crud.get_testcase(db, case_id)
+        for r in rows:
+            items.append({"case_name": case.name if case else f"#{case_id}",
+                          "dataset_label": (r.get("row") or {}).get("label", "")})
+    return {"items": items, "total": len(items)}
 
 
 @router.post("/{plan_id}/execute-excel", response_model=list[schemas.ExecutionRecordOut])

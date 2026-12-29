@@ -197,13 +197,17 @@ class TestPlanExpansions:
         assert [s["label"] for s in first["sheets"]] == ["下单用例", "其他"]
         assert first["sheets"][1]["data"] == {"x": 1}
 
-    def test_no_match_returns_empty(self):
+    def test_single_member_unmatched_sheet_falls_back_to_it(self):
+        """单成员方案：sheet 名与用例名/绑定 sheet 名都对不上时，直接归属唯一成员
+        （手工文件 sheet 名往往随手起，报错反而挡住正常上传）"""
         content = self._plan_bytes("无关用例", [["字段", "值"], ["a", 1]])
         case = SimpleNamespace(id=9, name="下单用例", project_id=1)
         plan = SimpleNamespace(items=[SimpleNamespace(case_id=9, sort_order=1)])
         with patch.object(dxl.crud, "get_testcase", return_value=case), \
              patch.object(dxl.crud, "list_bound_datasets", return_value=[]):
-            assert dxl.plan_excel_expansions(_fake_db(), plan, "x.xlsx", content) == {}
+            expansions = dxl.plan_excel_expansions(_fake_db(), plan, "x.xlsx", content)
+        assert list(expansions) == [9]
+        assert expansions[9][0]["row"]["data"]["a"] == "1"
 
     def test_ambiguous_member_names_rejected(self):
         content = self._plan_bytes("下单用例", [["字段", "值"], ["a", 1]])
@@ -237,3 +241,49 @@ class TestPlanExpansions:
         assert items[0]["row"]["data"]["memo"] == "M"
         assert items[1]["row"]["data"]["bl_no"] == "DEF"
         assert [s["label"] for s in items[0]["sheets"]] == ["提单"]
+
+    def test_row_oriented_sheet_each_row_one_set(self):
+        """行式数据（API 平台格式）：首行表头即字段名，每个数据行一套数据。
+        用户场景：本地表格一列提单号三个值 → 上传后应展开 3 条执行记录"""
+        content = self._plan_bytes("提单号列表", [
+            ["提单号", "备注"],
+            ["BL2024001", "首套"],
+            ["BL2024002", None],
+            ["BL2024003", "第三套"],
+        ])
+        case = SimpleNamespace(id=9, name="测试重新保存订舱费用", project_id=1)
+        plan = SimpleNamespace(items=[SimpleNamespace(case_id=9, sort_order=1)])
+        with patch.object(dxl.crud, "get_testcase", return_value=case), \
+             patch.object(dxl.crud, "list_bound_datasets", return_value=[]):
+            expansions = dxl.plan_excel_expansions(_fake_db(), plan, "提单号列表.xlsx", content)
+        assert list(expansions) == [9]
+        items = expansions[9]
+        assert len(items) == 3  # 三个数据行 = 三套数据
+        assert [i["row"]["data"]["提单号"] for i in items] == ["BL2024001", "BL2024002", "BL2024003"]
+        assert items[0]["row"]["data"]["备注"] == "首套"
+        assert "备注" not in items[1]["row"]["data"]  # 空单元格不落键
+
+    def test_multi_member_unmatched_sheet_ignored(self):
+        """多成员方案：sheet 名匹配不到任何成员时不猜归属（防数据喂错用例）"""
+        content = self._plan_bytes("随手起的sheet名", [["提单号"], ["BL001"]])
+        plan = SimpleNamespace(items=[SimpleNamespace(case_id=9, sort_order=1),
+                                      SimpleNamespace(case_id=10, sort_order=2)])
+        with patch.object(dxl.crud, "get_testcase",
+                          side_effect=lambda db, cid: SimpleNamespace(
+                              id=cid, name=f"用例{cid}", project_id=1)), \
+             patch.object(dxl.crud, "list_bound_datasets", return_value=[]):
+            assert dxl.plan_excel_expansions(_fake_db(), plan, "x.xlsx", content) == {}
+
+    def test_row_oriented_match_by_case_name(self):
+        """行式 + worksheet 名 = 用例名同样命中"""
+        content = self._plan_bytes("测试重新保存订舱费用", [
+            ["提单号"],
+            ["BL001"],
+            ["BL002"],
+        ])
+        case = SimpleNamespace(id=9, name="测试重新保存订舱费用", project_id=1)
+        plan = SimpleNamespace(items=[SimpleNamespace(case_id=9, sort_order=1)])
+        with patch.object(dxl.crud, "get_testcase", return_value=case), \
+             patch.object(dxl.crud, "list_bound_datasets", return_value=[]):
+            expansions = dxl.plan_excel_expansions(_fake_db(), plan, "x.xlsx", content)
+        assert len(expansions[9]) == 2

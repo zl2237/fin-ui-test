@@ -237,6 +237,7 @@ import { Loading } from '@element-plus/icons-vue'
 import { aiGenerationApi, envApi, llmConfigApi, type AiGeneration, type Environment } from '@/api'
 import { useAppStore } from '@/stores'
 import { formatTime } from '@/utils/format'
+import { copyText } from '@/utils/clipboard'
 import EllipsisTip from '@/components/EllipsisTip.vue'
 
 const emit = defineEmits<{ (e: 'generated', caseId: number): void }>()
@@ -278,10 +279,9 @@ async function loadCodegenCmd() {
 }
 watch(() => form.value.env_id, () => { if (form.value.mode === 'codegen') void loadCodegenCmd() })
 
-function copyCmd() {
-  navigator.clipboard.writeText(codegenCmd.value)
-    .then(() => ElMessage.success('已复制录制命令'))
-    .catch(() => ElMessage.warning('复制失败，请手动复制'))
+async function copyCmd() {
+  // 线上以 http://IP 访问时 navigator.clipboard 不存在，走带降级的统一复制入口
+  await copyText(codegenCmd.value, '已复制录制命令')
 }
 
 /** 上传 .py 文件读入粘贴框（不真正上传：脚本随创建请求一并提交） */

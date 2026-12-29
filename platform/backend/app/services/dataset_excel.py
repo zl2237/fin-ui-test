@@ -155,7 +155,9 @@ def export_dataset_excel(db: Session, ds: models.DataSet,
 def _read_sheets(content: bytes) -> dict[str, dict]:
     """解析工作簿：worksheet 名 → {"fields": [(字段, 说明)], "sets": [ {字段: 值} 按列 ]}。
 
-    「字段」列按表头名定位；其右侧除「说明」列外都是数据列（首列=值，即第一套）。
+    「字段」列按表头名定位。数据形态自动识别（两种都支持）：
+    - 列式（数据集页导出格式）：字段列右侧除「说明」外的列都是数据列（首列=值，即第一套）
+    - 行式（API 平台格式 / 手工表格）：首行就是数据行，每行一套数据
     解析失败（损坏文件、缺表头）一律转 ValueError → 路由层 400。"""
     try:
         wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
@@ -170,8 +172,10 @@ def _read_sheets(content: bytes) -> dict[str, dict]:
             header = [str(h or "").strip() for h in rows[0]]
             field_col = next((c for c, h in enumerate(header) if h == _HEADER_FIELD), None)
             if field_col is None:
-                raise ValueError(f"sheet「{ws.title}」首行没有「{_HEADER_FIELD}」列表头"
-                                 "（请用平台导出的文件填写）")
+                # 行式数据（API 平台格式）：首行无「字段」表头 → 首行即数据，
+                # 表头行当字段名，每个数据行一套数据
+                out[ws.title] = _read_row_oriented(ws.title, header, rows[1:])
+                continue
             desc_col = next((c for c, h in enumerate(header) if h == _HEADER_DESC), None)
             # 数据列 = 字段列右侧、说明列之外的连续列（首列 = 值）
             data_cols = [c for c in range(field_col + 1, len(header))
@@ -217,6 +221,33 @@ def _norm_cell(v: Any) -> str:
     if isinstance(v, float) and v.is_integer():
         return str(int(v))
     return str(v)
+
+
+def _read_row_oriented(title: str, header: list[str], data_rows: list) -> dict:
+    """行式 sheet 解析（API 平台格式 / 手工表格）：首行表头即字段名，
+    每个数据行一套数据。全空行跳过；无任何数据行 → ValueError。"""
+    fields = [h for h in header if h]
+    if not fields:
+        raise ValueError(f"sheet「{title}」首行为空，无法识别字段名")
+    # 表头重复的字段取首个出现的列（与列式解析「字段重复报错」不同：行式表格
+    # 常见两列同名多值场景，报错反而挡住正常文件）
+    col_of: dict[str, int] = {}
+    for c, h in enumerate(header):
+        if h and h not in col_of:
+            col_of[h] = c
+    sets: list[dict[str, Any]] = []
+    for r in data_rows:
+        vals = {f: r[col_of[f]] for f in fields if col_of[f] < len(r) and r[col_of[f]] is not None}
+        clean: dict[str, Any] = {}
+        for f, v in vals.items():
+            if isinstance(v, str) and not v.strip():
+                continue
+            clean[f] = v
+        if clean:
+            sets.append(clean)
+    if not sets:
+        raise ValueError(f"sheet「{title}」没有数据行")
+    return {"fields": fields, "descs": {}, "sets": sets}
 
 
 def _import_stem(filename: str | None, n_sets: int) -> str:
@@ -338,6 +369,9 @@ def plan_excel_expansions(db: Session, plan, filename: str | None,
     for ws_name, sheet in sheets.items():
         # 优先 sheet 名匹配（导出文件直接上传）；fallback 用例名匹配（手工命名文件）
         hits = by_sheet.get(ws_name) or by_case_name.get(ws_name) or []
+        if not hits and len(plan.items) == 1:
+            # 单成员方案：手工文件 sheet 名往往随手起，直接归属唯一成员
+            hits = [crud.get_testcase(db, plan.items[0].case_id)]
         if not hits:
             continue
         uniq = {c.id: c for c in hits}
