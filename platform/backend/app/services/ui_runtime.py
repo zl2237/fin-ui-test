@@ -658,6 +658,13 @@ class UiRuntime:
     def _timeout_ms(self, params: dict) -> int:
         return int(params.get("timeout_ms") or self.config.get("timeout_ms") or _DEFAULT_TIMEOUT_MS)
 
+    def _elem_desc_static(self, params: dict) -> str:
+        """element 配置 → 描述（不定位，守卫 skipped 时报文用）"""
+        el = params.get("element")
+        if isinstance(el, dict) and el.get("element_id"):
+            return f"element#{el['element_id']}"
+        return str(el)
+
     # ---------- 元素定位 ----------
     def _locator(self, params: dict):
         """element 配置 → locator。优先元素库引用（element_id），其次内联配置。
@@ -896,7 +903,25 @@ class UiRuntime:
         return True
 
     def _do_click(self, page, params, timeout_ms):
-        """点击元素。mode='js' 时走 JS 直调（绕过可点击性校验，替换原 js_click）。"""
+        """点击元素。mode='js' 时走 JS 直调（绕过可点击性校验，替换原 js_click）。
+
+        skip_if_visible：状态守卫（幂等点击）——参数值是另一组定位 strategies，
+        目标已可见时跳过本步点击。用于「展开菜单/展开面板」这类切换按钮：
+        AI 探索时遇到折叠菜单点了展开并把步骤录进用例，执行时新会话菜单默认
+        展开，这步反而把菜单折叠、后续步骤全崩（exec 1104「任务中心」实证）。
+        """
+        guard = params.get("skip_if_visible")
+        if guard:
+            try:
+                # 守卫值是裸候选字典（{text: ...} / {css: ...}），直走候选构造
+                # （_resolve_element_spec 只认 {strategy,value}/{strategies} 两种形态）
+                g_strats = {k: (self._evaluate(v) if isinstance(v, str) else v)
+                            for k, v in guard.items()}
+                g_first = build_locator_candidates(self._page, g_strats)[0]
+                if g_first.first.is_visible():
+                    return {"target": self._elem_desc_static(params), "skipped": "guard-visible"}
+            except Exception:  # noqa: BLE001 守卫探测失败不阻塞，照常点击
+                pass
         locator, desc = self._locator(params)
         if params.get("mode") == "js":
             # 复刻 base_page.click_by_js：被遮挡/固定列副本区/动画中的元素

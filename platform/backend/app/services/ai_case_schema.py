@@ -58,7 +58,11 @@ PROMPT_TEMPLATE = """你是资深 UI 自动化测试工程师。请操控浏览�
 8. page_scope 按业务页面划分（如 login / dashboard / order_list），并在 scopes 里给中文名。
 9. 所有 description/说明用中文；case_name 以「{case_name_hint}」开头命名。
 10. 不要虚构你没有在页面上真实操作过的元素；定位候选必须是你在页面上验证可用的。
-11. 默认剔除登录步骤（见上「被测系统」说明）：第一个记录的步骤应该是登录成功后进入业务页面的动作。"""
+11. 默认剔除登录步骤（见上「被测系统」说明）：第一个记录的步骤应该是登录成功后进入业务页面的动作。
+12. **展开/折叠类切换按钮**（汉堡菜单、折叠面板、"展开筛选"箭头等）的 click 步骤：必须填
+   skip_if_visible——值是**切换后应出现的元素**的定位候选（如展开菜单后可见的"任务中心"
+   菜单项 {{"text": "任务中心"}}）。执行时该元素已可见则跳过点击（新会话的菜单/面板
+   默认状态可能与探索时相反，盲目点击会把它折叠，后续步骤全崩——已造成过线上复放失败）。"""
 
 
 class GeneratedStep(BaseModel):
@@ -78,6 +82,9 @@ class GeneratedStep(BaseModel):
     data_field: str | None = Field(default=None,
                                    description="数据驱动字段名（snake_case）：输入内容属于测试数据（账号/密码/检索词等）时必填，"
                                                "示例值写入 dataset_fields；固定流程值（如点菜单）不填")
+    skip_if_visible: dict | None = Field(default=None,
+                                         description="状态守卫（仅展开/折叠类切换按钮的 click 必填）：切换后应出现的元素的"
+                                                     "定位候选 {css/xpath/text/placeholder: 值}，执行时该元素已可见则跳过点击")
 
 
 class GeneratedScope(BaseModel):

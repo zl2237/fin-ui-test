@@ -340,6 +340,8 @@ def _build_steps(elem_map: dict[tuple[str, str], int],
                 step["values"] = [f"${{base.{st.data_field}}}"] if st.data_field else (st.values or ([st.value] if st.value else []))
             elif st.action == "press":
                 step["value"] = st.value or "Enter"
+        if st.skip_if_visible:  # 展开/折叠类切换按钮的状态守卫（执行时目标已可见则跳过）
+            step["skip_if_visible"] = st.skip_if_visible
         out.append(step)
     return out
 

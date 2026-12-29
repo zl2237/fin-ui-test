@@ -573,6 +573,33 @@ class TestSelectOption:
                            "element": self.ELEMENT})
 
 
+# ---------- click 的 skip_if_visible 状态守卫（exec 1104 实证） ----------
+
+GUARD_DOM = """
+<button id="hamburger" onclick="document.getElementById('menu').style.display='block'">≡</button>
+<ul id="menu" style="display:none"><li>任务中心</li></ul>
+"""
+
+
+class TestClickGuard:
+    def test_guard_skips_when_visible(self, rt):
+        """守卫目标已可见（菜单已展开）：跳过点击，不把菜单折叠回去"""
+        _load(rt, GUARD_DOM)
+        rt._page.evaluate("document.getElementById('menu').style.display='block'")
+        facts = rt.run_action({"action": "click", "element": {"strategy": "css", "value": "#hamburger"},
+                               "skip_if_visible": {"text": "任务中心"}})
+        assert facts["skipped"] == "guard-visible"
+        assert rt._page.evaluate("document.getElementById('menu').style.display") == "block"
+
+    def test_guard_clicks_when_hidden(self, rt):
+        """守卫目标不可见（菜单折叠）：照常点击展开"""
+        _load(rt, GUARD_DOM)
+        facts = rt.run_action({"action": "click", "element": {"strategy": "css", "value": "#hamburger"},
+                               "skip_if_visible": {"text": "任务中心"}})
+        assert "skipped" not in facts
+        assert rt._page.evaluate("document.getElementById('menu').style.display") == "block"
+
+
 # ---------- 自定义动作（custom） ----------
 class TestCustomAction:
     @staticmethod
