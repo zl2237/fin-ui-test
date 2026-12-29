@@ -99,6 +99,8 @@ def run_plan(db: Session, plan: models.ExecutionPlan, user_id: int, *,
     plans = []
     for item in items:
         case = crud.get_testcase(db, item.case_id)
+        if case is None:  # 阶段 1 已校验存在，此处仅收敛类型（防中途被删）
+            raise ValueError(f"成员用例已不存在（id={item.case_id}），请移除后重试")
         plans.append((case, build_launch_plan(
             db, case, user_id,
             trigger_type=trigger_type,

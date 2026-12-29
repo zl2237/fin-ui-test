@@ -83,7 +83,7 @@ def _find_chrome_binary() -> str | None:
 # 后台执行 ====================================================================
 
 # 进行中的探索子进程（record_id → Popen）：取消任务时据此杀进程，防烧 token
-_RUNNING_PROCS: dict[int, "subprocess.Popen[bytes]"] = {}
+_RUNNING_PROCS: dict[int, "subprocess.Popen[str]"] = {}
 
 
 def cancel_generation(record_id: int) -> bool:
@@ -151,6 +151,8 @@ def _run_generation(record_id: int) -> None:
         llm = db.query(models.LlmConfig).filter(
             models.LlmConfig.project_id == record.project_id,
             models.LlmConfig.enabled.is_(True)).first()
+        if llm is None:
+            raise ValueError("项目未配置可用的大模型，请先在「模型配置」中添加并启用")
         base_url = (env.base_url if env else "") or ""
         if not base_url:
             raise ValueError("绑定环境缺少 base_url，无法确定探索入口")
@@ -176,7 +178,7 @@ def _run_generation(record_id: int) -> None:
                        "inject_cookie": inject_cookie,
                        "chrome_path": _find_chrome_binary()}, f, ensure_ascii=False)
 
-        proc = subprocess.Popen(
+        proc: subprocess.Popen[str] = subprocess.Popen(
             [str(bu_python), str(_locate_runner_script()), payload_path],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             encoding="utf-8", errors="replace",
@@ -373,7 +375,9 @@ def _map_to_platform_case(db, record: models.AiGenerationRecord,
     all_ui_steps = _build_steps(elem_map, parsed)
     scope_zh = {s.scope: s.zh for s in parsed.scopes}
 
-    nodes, edges, node_configs = [], [], []
+    nodes: list = []
+    edges: list = []
+    node_configs: list = []
     i = 0
     for scope in node_order:
         ui_steps = [all_ui_steps[j] for j in steps_idx_by_scope[scope]]

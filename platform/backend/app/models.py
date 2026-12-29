@@ -621,6 +621,7 @@ class ExecutionPlan(Base):
     # __allow_unmapped__ 使普通注解不参与 ORM 映射（ClassVar 会禁止实例赋值）
     __allow_unmapped__ = True
     item_count: int
+    env_names: list[str]
 
     project: Mapped["Project"] = relationship("Project")
     items: Mapped[list["ExecutionPlanItem"]] = relationship(

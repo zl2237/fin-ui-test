@@ -49,20 +49,21 @@ def upsert_llm_config(
 ):
     """覆盖式保存项目 LLM 配置：存在即更新；api_key 缺省表示保留原值（仅换模型/地址时）"""
     cfg = db.query(models.LlmConfig).filter(models.LlmConfig.project_id == project_id).first()
-    if cfg is None and not (data.api_key or "").strip():
+    api_key = (data.api_key or "").strip()
+    if cfg is None and not api_key:
         raise HTTPException(400, "首次配置必须填写 api_key")
     if cfg:
         cfg.provider = data.provider
         cfg.model_name = data.model_name
         cfg.base_url = data.base_url
-        if (data.api_key or "").strip():
-            cfg.api_key = data.api_key.strip()
+        if api_key:
+            cfg.api_key = api_key
         cfg.enabled = data.enabled
         cfg.updated_by = user.id
     else:
         cfg = models.LlmConfig(project_id=project_id, provider=data.provider,
                                model_name=data.model_name, base_url=data.base_url,
-                               api_key=data.api_key.strip(), enabled=data.enabled,
+                               api_key=api_key, enabled=data.enabled,
                                created_by=user.id, updated_by=user.id)
         db.add(cfg)
     db.commit()

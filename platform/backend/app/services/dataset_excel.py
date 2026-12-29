@@ -334,7 +334,7 @@ def plan_excel_expansions(db: Session, plan, filename: str | None,
         case = next(iter(uniq.values()))
         bounds = crud.list_bound_datasets(db, case.id)
         base_ds = bounds[0] if bounds else None
-        base_sheets = ([{"label": r.label or f"Sheet{r.row_index}", "data": dict(r.data or {})}
+        base_sheets: list[dict] = ([{"label": r.label or f"Sheet{r.row_index}", "data": dict(r.data or {})}
                         for r in sorted(base_ds.rows or [], key=lambda x: x.row_index)]
                        if base_ds else [])
         items: list[dict] = []
